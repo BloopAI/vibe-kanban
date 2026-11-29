@@ -1,24 +1,24 @@
 [package]
 name = "deployment"
-version = "0.1.46"
+version = "0.1.47"
 edition = "2024"
 
 [dependencies]
-db = { path = "../db" , version = "0.1.46" }
-utils = { path = "../utils" , version = "0.1.46" }
-git = { path = "../git" , version = "0.1.46" }
-services = { path = "../services" , version = "0.1.46" }
-worktree-manager = { path = "../worktree-manager" , version = "0.1.46" }
-executors = { path = "../executors" , version = "0.1.46" }
+db = { path = "../db" , version = "0.1.47" }
+utils = { path = "../utils" , version = "0.1.47" }
+git = { path = "../git" , version = "0.1.47" }
+services = { path = "../services" , version = "0.1.47" }
+worktree-manager = { path = "../worktree-manager" , version = "0.1.47" }
+executors = { path = "../executors" , version = "0.1.47" }
 async-trait = { workspace = true } 
 thiserror = { workspace = true } 
 anyhow = { workspace = true }
-relay-control = { path = "../relay-control" , version = "0.1.46" }
-relay-hosts = { path = "../relay-hosts" , version = "0.1.46" }
-trusted-key-auth = { path = "../trusted-key-auth" , version = "0.1.46" }
-client-info = { path = "../client-info" , version = "0.1.46" }
-remote-info = { path = "../remote-info" , version = "0.1.46" }
-preview-proxy = { path = "../preview-proxy" , version = "0.1.46" }
+relay-control = { path = "../relay-control" , version = "0.1.47" }
+relay-hosts = { path = "../relay-hosts" , version = "0.1.47" }
+trusted-key-auth = { path = "../trusted-key-auth" , version = "0.1.47" }
+client-info = { path = "../client-info" , version = "0.1.47" }
+remote-info = { path = "../remote-info" , version = "0.1.47" }
+preview-proxy = { path = "../preview-proxy" , version = "0.1.47" }
 tokio = { workspace = true }
 sqlx = "0.8.6"
 serde_json = { workspace = true }
