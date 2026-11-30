@@ -5,13 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::StreamExt;
 use lru::LruCache;
 
-use super::{BaseCodingAgent, SlashCommandDescription, StandardCodingAgentExecutor};
+use super::{SlashCommandDescription, StandardCodingAgentExecutor};
 use crate::{
     executor_discovery::{ExecutorConfigCacheKey, ExecutorDiscoveredOptions},
-    profile::ExecutorConfigs,
+    profile::{ExecutorConfigs, ExecutorProfileId},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,38 +120,15 @@ pub fn executor_options_cache()
     INSTANCE.get_or_init(|| TtlCache::new(EXECUTOR_OPTIONS_CACHE_CAPACITY, DEFAULT_CACHE_TTL))
 }
 
-/// Spawn a background task to refresh the global cache for an executor.
-/// This should be called on every use to keep the cache warm.
-pub fn spawn_global_cache_refresh_for_agent(base_agent: BaseCodingAgent) {
-    spawn_global_cache_refresh_for_agent_with_configs(base_agent, ExecutorConfigs::get_cached());
-}
-
-fn spawn_global_cache_refresh_for_agent_with_configs(
-    base_agent: BaseCodingAgent,
-    configs: ExecutorConfigs,
-) {
-    let profile_id = crate::profile::ExecutorProfileId::new(base_agent);
-
-    if let Some(coding_agent) = configs.get_coding_agent(&profile_id) {
-        tokio::spawn(async move {
-            if let Ok(mut stream) = coding_agent.discover_options(None, None).await {
-                while stream.next().await.is_some() {}
-            }
-        });
-    }
-}
-
-/// Preload the global cache for all executors with DEFAULT presets.
-/// This should be called on startup to warm the cache. ACP agents only read their disk cache
-/// here, so starting the app never starts an agent.
-pub async fn preload_global_executor_options_cache() {
+/// Preload the global cache for the user's selected executor profile.
+/// This should be called on startup to warm the cache.
+///
+/// Only the selected profile is warmed: for some agents (e.g. OpenCode) warming starts the agent
+/// itself, which must not happen for agents the user never runs. Other agents are discovered on
+/// demand when they are picked, and ACP agents only read their disk cache.
+pub async fn preload_global_executor_options_cache(profile_id: &ExecutorProfileId) {
     let configs = ExecutorConfigs::get_cached();
-    let executors: Vec<BaseCodingAgent> = configs.executors.keys().cloned().collect();
-
-    for base_agent in executors {
-        let profile_id = crate::profile::ExecutorProfileId::new(base_agent);
-        if let Some(coding_agent) = configs.get_coding_agent(&profile_id) {
-            tokio::spawn(async move { coding_agent.warm_options_cache().await });
-        }
+    if let Some(coding_agent) = configs.get_coding_agent_or_default(profile_id) {
+        tokio::spawn(async move { coding_agent.warm_options_cache().await });
     }
 }

@@ -175,9 +175,10 @@ pub async fn initialize_deployment(
         .track_if_analytics_allowed("session_start", serde_json::json!({}))
         .await;
 
-    // Preload global executor options cache for all executors with DEFAULT presets
+    // Preload the executor options cache for the selected executor only
+    let executor_profile = deployment.config().read().await.executor_profile.clone();
     tokio::spawn(async move {
-        executors::executors::utils::preload_global_executor_options_cache().await;
+        executors::executors::utils::preload_global_executor_options_cache(&executor_profile).await;
     });
 
     // Refresh the ACP registry so the memory and disk caches are warm

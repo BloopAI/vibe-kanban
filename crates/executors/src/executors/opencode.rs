@@ -142,17 +142,23 @@ impl Opencode {
         env: &ExecutionEnv,
     ) -> Result<OpencodeServer, ExecutorError> {
         let (mut child, server_password) = self.spawn_server_process(current_dir, env).await?;
-        let server_stdout = child.inner().stdout.take().ok_or_else(|| {
+        let server_stdout = child.inner().stdout.take();
+
+        // Put the child under the guard before anything can fail, so the whole process group is
+        // killed on error. `kill_on_drop` alone only kills the `npx` leader, leaving OpenCode
+        // itself running.
+        let mut server = OpencodeServer {
+            child: Some(child),
+            base_url: String::new(),
+            server_password,
+        };
+
+        let server_stdout = server_stdout.ok_or_else(|| {
             ExecutorError::Io(std::io::Error::other("OpenCode server missing stdout"))
         })?;
+        server.base_url = wait_for_server_url(server_stdout, None).await?;
 
-        let base_url = wait_for_server_url(server_stdout, None).await?;
-
-        Ok(OpencodeServer {
-            child: Some(child),
-            base_url,
-            server_password,
-        })
+        Ok(server)
     }
 
     async fn spawn_inner(
@@ -825,4 +831,108 @@ fn merge_compaction_config(existing_json: Option<&str>) -> String {
     config.insert("compaction".to_string(), Value::Object(compaction));
 
     serde_json::to_string(&config).unwrap_or_else(|_| r#"{"compaction":{"auto":true}}"#.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn process_alive(pid: &str) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    /// If the server exits before printing its URL, the processes it started must not outlive it.
+    #[tokio::test]
+    async fn failed_server_start_kills_the_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let script = dir.path().join("fake-opencode.sh");
+        // Stands in for `npx`: leaves a long-lived child behind, then exits without a URL.
+        std::fs::write(
+            &script,
+            format!(
+                "sleep 60 >/dev/null 2>&1 &\necho $! > '{}'\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+
+        let opencode: Opencode = serde_json::from_value(serde_json::json!({
+            "base_command_override": format!("sh '{}'", script.display()),
+        }))
+        .unwrap();
+        let env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+
+        let result = opencode.spawn_server(dir.path(), &env).await;
+        assert!(result.is_err(), "fake server never prints a URL");
+
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while process_alive(&pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let survived = process_alive(&pid);
+        if survived {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid])
+                .status();
+        }
+        assert!(
+            !survived,
+            "OpenCode's child process outlived a failed start"
+        );
+    }
+
+    /// A discovery for a workspace path also fills the path-less cache entry, so nothing needs a
+    /// second discovery (and a second OpenCode server) to keep that entry warm.
+    #[tokio::test]
+    async fn path_discovery_starts_one_server_and_fills_the_global_entry() {
+        use crate::{
+            executor_discovery::ExecutorConfigCacheKey, executors::utils::executor_options_cache,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let starts = dir.path().join("starts");
+        let script = dir.path().join("fake-opencode.sh");
+        // Stands in for the server: records each start and prints a URL nothing listens on, so
+        // every query fails fast and discovery finishes with defaults.
+        std::fs::write(
+            &script,
+            format!(
+                "echo started >> '{}'\necho 'opencode server listening on http://127.0.0.1:1'\nexec sleep 30\n",
+                starts.display()
+            ),
+        )
+        .unwrap();
+
+        // The script path makes the cache key unique to this test.
+        let opencode: Opencode = serde_json::from_value(serde_json::json!({
+            "base_command_override": format!("sh '{}'", script.display()),
+        }))
+        .unwrap();
+        let workdir = dir.path().join("workspace");
+        std::fs::create_dir(&workdir).unwrap();
+
+        let mut stream = opencode
+            .discover_options(Some(&workdir), None)
+            .await
+            .unwrap();
+        while stream.next().await.is_some() {}
+
+        let global_key = ExecutorConfigCacheKey::new(
+            None,
+            opencode.compute_models_cache_key(),
+            BaseCodingAgent::opencode(),
+        );
+        assert!(executor_options_cache().get(&global_key).is_some());
+        assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1);
+    }
 }

@@ -176,10 +176,6 @@ pub trait ContainerService {
                 ExecutorConfigs::get_cached().get_coding_agent_or_default(&executor_profile_id);
 
             if let Some(executor) = executor {
-                // Spawn background task to refresh global cache for this executor
-                let base_agent = executors::executors::BaseCodingAgent::from(&executor);
-                executors::executors::utils::spawn_global_cache_refresh_for_agent(base_agent);
-
                 let stream = executor
                     .discover_options(workdir.as_deref(), repo_path.as_deref())
                     .await?;
