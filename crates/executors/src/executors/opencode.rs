@@ -890,4 +890,49 @@ mod tests {
             "OpenCode's child process outlived a failed start"
         );
     }
+
+    /// A discovery for a workspace path also fills the path-less cache entry, so nothing needs a
+    /// second discovery (and a second OpenCode server) to keep that entry warm.
+    #[tokio::test]
+    async fn path_discovery_starts_one_server_and_fills_the_global_entry() {
+        use crate::{
+            executor_discovery::ExecutorConfigCacheKey, executors::utils::executor_options_cache,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let starts = dir.path().join("starts");
+        let script = dir.path().join("fake-opencode.sh");
+        // Stands in for the server: records each start and prints a URL nothing listens on, so
+        // every query fails fast and discovery finishes with defaults.
+        std::fs::write(
+            &script,
+            format!(
+                "echo started >> '{}'\necho 'opencode server listening on http://127.0.0.1:1'\nexec sleep 30\n",
+                starts.display()
+            ),
+        )
+        .unwrap();
+
+        // The script path makes the cache key unique to this test.
+        let opencode: Opencode = serde_json::from_value(serde_json::json!({
+            "base_command_override": format!("sh '{}'", script.display()),
+        }))
+        .unwrap();
+        let workdir = dir.path().join("workspace");
+        std::fs::create_dir(&workdir).unwrap();
+
+        let mut stream = opencode
+            .discover_options(Some(&workdir), None)
+            .await
+            .unwrap();
+        while stream.next().await.is_some() {}
+
+        let global_key = ExecutorConfigCacheKey::new(
+            None,
+            opencode.compute_models_cache_key(),
+            BaseCodingAgent::opencode(),
+        );
+        assert!(executor_options_cache().get(&global_key).is_some());
+        assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1);
+    }
 }

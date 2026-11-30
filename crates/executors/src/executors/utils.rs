@@ -5,10 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::StreamExt;
 use lru::LruCache;
 
-use super::{BaseCodingAgent, SlashCommandDescription, StandardCodingAgentExecutor};
+use super::{SlashCommandDescription, StandardCodingAgentExecutor};
 use crate::{
     executor_discovery::{ExecutorConfigCacheKey, ExecutorDiscoveredOptions},
     profile::{ExecutorConfigs, ExecutorProfileId},
@@ -119,27 +118,6 @@ pub fn executor_options_cache()
     static INSTANCE: OnceLock<TtlCache<ExecutorConfigCacheKey, ExecutorDiscoveredOptions>> =
         OnceLock::new();
     INSTANCE.get_or_init(|| TtlCache::new(EXECUTOR_OPTIONS_CACHE_CAPACITY, DEFAULT_CACHE_TTL))
-}
-
-/// Spawn a background task to refresh the global cache for an executor.
-/// This should be called on every use to keep the cache warm.
-pub fn spawn_global_cache_refresh_for_agent(base_agent: BaseCodingAgent) {
-    spawn_global_cache_refresh_for_agent_with_configs(base_agent, ExecutorConfigs::get_cached());
-}
-
-fn spawn_global_cache_refresh_for_agent_with_configs(
-    base_agent: BaseCodingAgent,
-    configs: ExecutorConfigs,
-) {
-    let profile_id = crate::profile::ExecutorProfileId::new(base_agent);
-
-    if let Some(coding_agent) = configs.get_coding_agent(&profile_id) {
-        tokio::spawn(async move {
-            if let Ok(mut stream) = coding_agent.discover_options(None, None).await {
-                while stream.next().await.is_some() {}
-            }
-        });
-    }
 }
 
 /// Preload the global cache for the user's selected executor profile.
