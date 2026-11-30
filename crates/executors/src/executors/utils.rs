@@ -11,7 +11,7 @@ use lru::LruCache;
 use super::{BaseCodingAgent, SlashCommandDescription, StandardCodingAgentExecutor};
 use crate::{
     executor_discovery::{ExecutorConfigCacheKey, ExecutorDiscoveredOptions},
-    profile::ExecutorConfigs,
+    profile::{ExecutorConfigs, ExecutorProfileId},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,17 +142,15 @@ fn spawn_global_cache_refresh_for_agent_with_configs(
     }
 }
 
-/// Preload the global cache for all executors with DEFAULT presets.
-/// This should be called on startup to warm the cache. ACP agents only read their disk cache
-/// here, so starting the app never starts an agent.
-pub async fn preload_global_executor_options_cache() {
+/// Preload the global cache for the user's selected executor profile.
+/// This should be called on startup to warm the cache.
+///
+/// Only the selected profile is warmed: for some agents (e.g. OpenCode) warming starts the agent
+/// itself, which must not happen for agents the user never runs. Other agents are discovered on
+/// demand when they are picked, and ACP agents only read their disk cache.
+pub async fn preload_global_executor_options_cache(profile_id: &ExecutorProfileId) {
     let configs = ExecutorConfigs::get_cached();
-    let executors: Vec<BaseCodingAgent> = configs.executors.keys().cloned().collect();
-
-    for base_agent in executors {
-        let profile_id = crate::profile::ExecutorProfileId::new(base_agent);
-        if let Some(coding_agent) = configs.get_coding_agent(&profile_id) {
-            tokio::spawn(async move { coding_agent.warm_options_cache().await });
-        }
+    if let Some(coding_agent) = configs.get_coding_agent_or_default(profile_id) {
+        tokio::spawn(async move { coding_agent.warm_options_cache().await });
     }
 }
