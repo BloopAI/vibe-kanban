@@ -61,6 +61,13 @@
     "subagent": {
       "defaultType": "Subagent"
     },
+    "toolOutput": {
+      "truncated": "[Tool output truncated: {{characters, number}} characters omitted.]",
+      "binary": "[Binary tool output not displayed.]",
+      "binaryWithSize": "[Binary tool output not displayed ({{characters, number}} characters).]",
+      "tooLarge": "[Structured tool output not displayed because it is too large.]",
+      "tooDeep": "[Structured tool output not displayed because it is nested too deeply.]"
+    },
     "loadingEarlierMessages": "Loading earlier messages"
   },
   "folderPicker": {

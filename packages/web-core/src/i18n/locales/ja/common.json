@@ -69,6 +69,13 @@
     "subagent": {
       "defaultType": "サブエージェント"
     },
+    "toolOutput": {
+      "truncated": "[ツールの出力を切り詰めました：{{characters, number}} 文字を省略しました。]",
+      "binary": "[バイナリのツール出力は表示されません。]",
+      "binaryWithSize": "[バイナリのツール出力は表示されません（{{characters, number}} 文字）。]",
+      "tooLarge": "[構造化されたツール出力は大きすぎるため表示されません。]",
+      "tooDeep": "[構造化されたツール出力はネストが深すぎるため表示されません。]"
+    },
     "loadingEarlierMessages": "以前のメッセージを読み込み中"
   },
   "language": {

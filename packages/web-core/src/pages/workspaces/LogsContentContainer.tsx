@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/shared/lib/utils';
+import { formatToolOutputNotice } from '@/shared/lib/toolOutputDisplay';
 import { VirtualizedProcessLogs } from '@/shared/components/VirtualizedProcessLogs';
 import { useLogStream } from '@/shared/hooks/useLogStream';
 import { useLogsPanel } from '@/shared/hooks/useLogsPanel';
@@ -37,12 +38,20 @@ export function LogsContentContainer({ className }: LogsContentContainerProps) {
   // Get the current logs based on content type
   const currentLogs = useMemo(() => {
     if (content?.type === 'tool') {
+      if (content.notice) {
+        return [
+          {
+            type: 'STDOUT' as const,
+            content: formatToolOutputNotice(content.notice, t),
+          },
+        ];
+      }
       return content.content
         .split(/[\n\0]/)
         .map((line) => ({ type: 'STDOUT' as const, content: line }));
     }
     return logs;
-  }, [content, logs]);
+  }, [content, logs, t]);
 
   // Compute which log indices match the search query (reversed for bottom-to-top)
   const matchIndices = useMemo(() => {

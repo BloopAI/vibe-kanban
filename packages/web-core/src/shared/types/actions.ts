@@ -11,6 +11,7 @@ import type { DiffViewMode } from '@/shared/stores/useDiffViewStore';
 import type { LayoutMode } from '@/shared/stores/useUiPreferencesStore';
 import { RIGHT_MAIN_PANEL_MODES } from '@/shared/stores/useUiPreferencesStore';
 import type { AppNavigation } from '@/shared/lib/routes/appNavigation';
+import type { ToolOutputNotice } from '@/shared/lib/toolOutputDisplay';
 import type { ProjectIssueCreateOptions } from '@/shared/stores/useKanbanIssueComposerStore';
 import type { AppRuntime } from '@/shared/hooks/useAppRuntime';
 
@@ -26,6 +27,7 @@ export type LogsPanelContent =
       type: 'tool';
       toolName: string;
       content: string;
+      notice?: ToolOutputNotice;
       command: string | undefined;
     }
   | { type: 'terminal' };

@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import type { JsonValue } from 'shared/types';
 
 export const TOOL_OUTPUT_DISPLAY_LIMIT = 2_000;
@@ -17,14 +18,21 @@ interface InspectionState {
   remainingSize?: number;
 }
 
+export type ToolOutputNotice =
+  | { kind: 'truncated'; omittedCharacters: number }
+  | { kind: 'binary'; characters?: number }
+  | { kind: 'too_large' }
+  | { kind: 'too_deep' };
+
 interface ToolOutputPreview {
   content: string;
-  notice?: string;
+  notice?: ToolOutputNotice;
   canViewFullOutput?: boolean;
 }
 
-function formatCharacterCount(count: number): string {
-  return count.toLocaleString('en-US');
+export interface ToolPanelOutput {
+  content: string;
+  notice?: ToolOutputNotice;
 }
 
 function isTextCharacter(code: number): boolean {
@@ -51,8 +59,11 @@ function isBinaryLike(content: string): boolean {
     }
 
     // Commands such as git ls-files -z use NULs to delimit text records.
+    // A NUL two characters after another NUL is the alternating pattern of
+    // UTF-16 text rather than a record delimiter, so it still counts.
     if (
       code === 0 &&
+      content.charCodeAt(index - 2) !== 0 &&
       isTextCharacter(content.charCodeAt(index - 1)) &&
       (index + 1 === content.length ||
         isTextCharacter(content.charCodeAt(index + 1)))
@@ -297,18 +308,33 @@ function inspectStructuredValue(
   return addSize(state, depth * 2 + 1) ? 'safe' : 'too_large';
 }
 
-function binaryOutputNotice(content: string): string {
-  return `[Binary tool output not displayed (${formatCharacterCount(content.length)} characters).]`;
+function binaryOutputNotice(content: string): ToolOutputNotice {
+  return { kind: 'binary', characters: content.length };
 }
 
-function structuredOutputNotice(status: InspectionFailure): string {
-  switch (status) {
+function structuredOutputNotice(status: InspectionFailure): ToolOutputNotice {
+  return { kind: status };
+}
+
+export function formatToolOutputNotice(
+  notice: ToolOutputNotice,
+  t: TFunction
+): string {
+  switch (notice.kind) {
+    case 'truncated':
+      return t('common:conversation.toolOutput.truncated', {
+        characters: notice.omittedCharacters,
+      });
     case 'binary':
-      return '[Binary tool output not displayed.]';
+      return notice.characters === undefined
+        ? t('common:conversation.toolOutput.binary')
+        : t('common:conversation.toolOutput.binaryWithSize', {
+            characters: notice.characters,
+          });
     case 'too_large':
-      return '[Structured tool output not displayed because it is too large.]';
+      return t('common:conversation.toolOutput.tooLarge');
     case 'too_deep':
-      return '[Structured tool output not displayed because it is nested too deeply.]';
+      return t('common:conversation.toolOutput.tooDeep');
   }
 }
 
@@ -325,7 +351,7 @@ function prepareToolOutputForDisplay(content: string): ToolOutputPreview {
   const omittedCharacters = content.length - cutoff;
   return {
     content: content.slice(0, cutoff),
-    notice: `[Tool output truncated: ${formatCharacterCount(omittedCharacters)} characters omitted.]`,
+    notice: { kind: 'truncated', omittedCharacters },
     canViewFullOutput: true,
   };
 }
@@ -352,23 +378,25 @@ export function prepareToolResultForDisplay(
   return prepareToolOutputForDisplay(JSON.stringify(value, null, 2));
 }
 
-export function prepareToolResultForPanel(value: JsonValue): string {
+export function prepareToolResultForPanel(value: JsonValue): ToolPanelOutput {
   if (typeof value === 'string') {
-    return isBinaryLike(value) ? binaryOutputNotice(value) : value;
+    return isBinaryLike(value)
+      ? { content: '', notice: binaryOutputNotice(value) }
+      : { content: value };
   }
 
   const status = inspectStructuredValue(value, 0, {
     depthLimit: PANEL_STRUCTURED_DEPTH_LIMIT,
   });
   if (status !== 'safe') {
-    return structuredOutputNotice(status);
+    return { content: '', notice: structuredOutputNotice(status) };
   }
 
   try {
-    return JSON.stringify(value, null, 2);
+    return { content: JSON.stringify(value, null, 2) };
   } catch (error) {
     if (error instanceof RangeError) {
-      return structuredOutputNotice('too_large');
+      return { content: '', notice: structuredOutputNotice('too_large') };
     }
     throw error;
   }

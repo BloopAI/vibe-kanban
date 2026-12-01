@@ -69,6 +69,13 @@
     "subagent": {
       "defaultType": "Subagente"
     },
+    "toolOutput": {
+      "truncated": "[Salida de la herramienta truncada: se omitieron {{characters, number}} caracteres.]",
+      "binary": "[No se muestra la salida binaria de la herramienta.]",
+      "binaryWithSize": "[No se muestra la salida binaria de la herramienta ({{characters, number}} caracteres).]",
+      "tooLarge": "[No se muestra la salida estructurada de la herramienta porque es demasiado grande.]",
+      "tooDeep": "[No se muestra la salida estructurada de la herramienta porque está anidada a demasiada profundidad.]"
+    },
     "loadingEarlierMessages": "Cargando mensajes anteriores"
   },
   "language": {

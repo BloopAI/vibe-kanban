@@ -56,6 +56,13 @@
     "subagent": {
       "defaultType": "子代理"
     },
+    "toolOutput": {
+      "truncated": "[工具輸出已截斷：省略了 {{characters, number}} 個字元。]",
+      "binary": "[未顯示二進位工具輸出。]",
+      "binaryWithSize": "[未顯示二進位工具輸出（{{characters, number}} 個字元）。]",
+      "tooLarge": "[結構化工具輸出過大，未顯示。]",
+      "tooDeep": "[結構化工具輸出巢狀過深，未顯示。]"
+    },
     "loadingEarlierMessages": "正在載入先前的訊息"
   },
   "folderPicker": {
