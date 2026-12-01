@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { TFunction } from 'i18next';
 import type { JsonValue } from 'shared/types';
 import {
   TOOL_OUTPUT_DISPLAY_LIMIT,
   TOOL_OUTPUT_TRUNCATION_LIMIT,
+  formatToolOutputNotice,
   prepareSubagentResultForDisplay,
   prepareToolResultForDisplay,
   prepareToolResultForPanel,
@@ -20,16 +22,17 @@ describe('prepareToolResultForDisplay', () => {
     const content = `%PDF-1.7\n${'printable-pdf-stream'.repeat(100)}`;
     const result = prepareToolResultForDisplay(content);
 
-    assert.match(result.notice ?? '', /binary tool output.+not displayed/i);
-    assert.equal(result.content, '');
-    assert.ok(!result.canViewFullOutput);
+    assert.deepEqual(result, {
+      content: '',
+      notice: { kind: 'binary', characters: content.length },
+    });
   });
 
   it('detects binary data after a text header', () => {
     const content = `${'metadata\n'.repeat(1_000)}${'binary\0\x01'.repeat(5_000)}`;
     const result = prepareToolResultForDisplay(content);
 
-    assert.match(result.notice ?? '', /binary tool output.+not displayed/i);
+    assert.equal(result.notice?.kind, 'binary');
     assert.equal(result.content, '');
   });
 
@@ -72,7 +75,10 @@ describe('prepareToolResultForDisplay', () => {
     const content = 'a'.repeat(TOOL_OUTPUT_TRUNCATION_LIMIT + 10_000);
     const result = prepareToolResultForDisplay(content);
 
-    assert.match(result.notice ?? '', /10,000 characters? omitted/i);
+    assert.deepEqual(result.notice, {
+      kind: 'truncated',
+      omittedCharacters: 10_000,
+    });
     assert.equal(result.content, 'a'.repeat(TOOL_OUTPUT_TRUNCATION_LIMIT));
     assert.equal(result.canViewFullOutput, true);
   });
@@ -95,26 +101,31 @@ describe('prepareToolResultForDisplay', () => {
     const result = prepareToolResultForDisplay({ value: 'a'.repeat(10_000) });
 
     assert.match(result.content, /^\{\n  "value": "a+/);
-    assert.match(result.notice ?? '', /Tool output truncated/);
+    assert.equal(result.notice?.kind, 'truncated');
   });
 
   it('omits structured output with an oversized key', () => {
     const result = prepareToolResultForDisplay({ ['k'.repeat(60_000)]: true });
 
-    assert.match(result.notice ?? '', /too large/);
-    assert.equal(result.content, '');
+    assert.deepEqual(result, {
+      content: '',
+      notice: { kind: 'too_large' },
+      canViewFullOutput: true,
+    });
   });
 
   it('omits structured output whose escaping exceeds the serialization budget', () => {
     const result = prepareToolResultForDisplay({ value: '"'.repeat(30_000) });
 
-    assert.match(result.notice ?? '', /too large/);
+    assert.deepEqual(result.notice, { kind: 'too_large' });
   });
 
   it('omits excessively wide structured previews', () => {
     const wide = Array.from({ length: 10_000 }, () => null);
 
-    assert.match(prepareToolResultForDisplay(wide).notice ?? '', /too large/);
+    assert.deepEqual(prepareToolResultForDisplay(wide).notice, {
+      kind: 'too_large',
+    });
   });
 
   it('preserves generic falsy scalars and hides subagent falsy results', () => {
@@ -135,9 +146,9 @@ describe('prepareToolResultForDisplay', () => {
       preview.content,
       report.slice(0, TOOL_OUTPUT_TRUNCATION_LIMIT)
     );
-    assert.match(preview.notice ?? '', /Tool output truncated/);
+    assert.equal(preview.notice?.kind, 'truncated');
     assert.equal(preview.canViewFullOutput, true);
-    assert.equal(prepareToolResultForPanel(report), report);
+    assert.deepEqual(prepareToolResultForPanel(report), { content: report });
   });
 });
 
@@ -145,60 +156,57 @@ describe('prepareToolResultForPanel', () => {
   it('preserves complete non-binary output', () => {
     const content = `${'build output\n'.repeat(1_000)}final test failure`;
 
-    assert.equal(prepareToolResultForPanel(content), content);
+    assert.deepEqual(prepareToolResultForPanel(content), { content });
   });
 
   it('omits binary-like output', () => {
     const content = `%PDF-1.7\n${'printable-pdf-stream'.repeat(100)}`;
     const result = prepareToolResultForPanel(content);
 
-    assert.match(result, /binary tool output.+not displayed/i);
-    assert.doesNotMatch(result, /%PDF|printable-pdf-stream/);
+    assert.deepEqual(result, {
+      content: '',
+      notice: { kind: 'binary', characters: content.length },
+    });
   });
 
   it('preserves complete safely serializable structured output', () => {
     const value = { output: `${'line\n'.repeat(1_000)}final test failure` };
 
-    assert.equal(
-      prepareToolResultForPanel(value),
-      JSON.stringify(value, null, 2)
-    );
-    assert.match(prepareToolResultForPanel(value), /final test failure/);
+    assert.deepEqual(prepareToolResultForPanel(value), {
+      content: JSON.stringify(value, null, 2),
+    });
   });
 
   it('preserves the tail of structured output beyond the preview size limit', () => {
     const value = [{ type: 'text', text: `${'line\n'.repeat(12_000)}tail` }];
 
     const preview = prepareToolResultForDisplay(value);
-    assert.match(preview.notice ?? '', /too large/);
+    assert.deepEqual(preview.notice, { kind: 'too_large' });
     assert.equal(preview.canViewFullOutput, true);
-    assert.equal(
-      prepareToolResultForPanel(value),
-      JSON.stringify(value, null, 2)
-    );
+    assert.deepEqual(prepareToolResultForPanel(value), {
+      content: JSON.stringify(value, null, 2),
+    });
   });
 
   it('preserves text with NUL separators, including short paths', () => {
     for (const value of ['a.rs\0b.rs\0c.rs\0d.rs\0', 'a\t\0b\n\0c\r\0d\t\0']) {
-      assert.equal(prepareToolResultForPanel(value), value);
-      assert.equal(
-        prepareToolResultForPanel({ value }),
-        JSON.stringify({ value }, null, 2)
-      );
+      assert.deepEqual(prepareToolResultForPanel(value), { content: value });
+      assert.deepEqual(prepareToolResultForPanel({ value }), {
+        content: JSON.stringify({ value }, null, 2),
+      });
       assert.deepEqual(prepareToolResultForDisplay(value), { content: value });
     }
   });
 
   it('still filters dense control bytes and PDFs in nested structured values', () => {
     for (const value of ['\0'.repeat(200), '%PDF-1.7\nbody']) {
-      assert.match(
-        prepareToolResultForPanel([{ value }]),
-        /Binary tool output/
-      );
-      assert.match(
-        prepareToolResultForDisplay([{ value }]).notice ?? '',
-        /Binary tool output/
-      );
+      assert.deepEqual(prepareToolResultForPanel([{ value }]), {
+        content: '',
+        notice: { kind: 'binary' },
+      });
+      assert.deepEqual(prepareToolResultForDisplay([{ value }]).notice, {
+        kind: 'binary',
+      });
     }
   });
 
@@ -209,17 +217,59 @@ describe('prepareToolResultForPanel', () => {
     }
 
     const preview = prepareToolResultForDisplay(value);
-    assert.match(preview.notice ?? '', /nested too deeply/);
+    assert.deepEqual(preview.notice, { kind: 'too_deep' });
     assert.equal(preview.canViewFullOutput, true);
-    assert.equal(
-      prepareToolResultForPanel(value),
-      JSON.stringify(value, null, 2)
-    );
+    assert.deepEqual(prepareToolResultForPanel(value), {
+      content: JSON.stringify(value, null, 2),
+    });
 
     for (let depth = 21; depth < 101; depth += 1) {
       value = [value];
     }
 
-    assert.match(prepareToolResultForPanel(value), /nested too deeply/);
+    assert.deepEqual(prepareToolResultForPanel(value), {
+      content: '',
+      notice: { kind: 'too_deep' },
+    });
+  });
+
+  it('treats UTF-16 text as binary', () => {
+    const littleEndian = 'hello world'.replace(/./g, '$&\0');
+    const bigEndian = 'hello world'.replace(/./g, '\0$&');
+
+    for (const value of [littleEndian, bigEndian]) {
+      assert.equal(prepareToolResultForPanel(value).notice?.kind, 'binary');
+      assert.equal(prepareToolResultForDisplay(value).notice?.kind, 'binary');
+    }
+  });
+});
+
+describe('formatToolOutputNotice', () => {
+  const t = ((key: string, options?: Record<string, unknown>) =>
+    options
+      ? `${key} ${JSON.stringify(options)}`
+      : key) as unknown as TFunction;
+
+  it('maps each notice to its translation key', () => {
+    assert.equal(
+      formatToolOutputNotice({ kind: 'truncated', omittedCharacters: 5 }, t),
+      'common:conversation.toolOutput.truncated {"characters":5}'
+    );
+    assert.equal(
+      formatToolOutputNotice({ kind: 'binary', characters: 7 }, t),
+      'common:conversation.toolOutput.binaryWithSize {"characters":7}'
+    );
+    assert.equal(
+      formatToolOutputNotice({ kind: 'binary' }, t),
+      'common:conversation.toolOutput.binary'
+    );
+    assert.equal(
+      formatToolOutputNotice({ kind: 'too_large' }, t),
+      'common:conversation.toolOutput.tooLarge'
+    );
+    assert.equal(
+      formatToolOutputNotice({ kind: 'too_deep' }, t),
+      'common:conversation.toolOutput.tooDeep'
+    );
   });
 });

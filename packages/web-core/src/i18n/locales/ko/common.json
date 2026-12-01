@@ -69,6 +69,13 @@
     "subagent": {
       "defaultType": "서브에이전트"
     },
+    "toolOutput": {
+      "truncated": "[도구 출력이 잘렸습니다: {{characters, number}}자 생략됨.]",
+      "binary": "[바이너리 도구 출력은 표시되지 않습니다.]",
+      "binaryWithSize": "[바이너리 도구 출력은 표시되지 않습니다({{characters, number}}자).]",
+      "tooLarge": "[구조화된 도구 출력이 너무 커서 표시되지 않습니다.]",
+      "tooDeep": "[구조화된 도구 출력의 중첩이 너무 깊어 표시되지 않습니다.]"
+    },
     "loadingEarlierMessages": "이전 메시지 불러오는 중"
   },
   "language": {

@@ -56,6 +56,13 @@
     "subagent": {
       "defaultType": "Sous-agent"
     },
+    "toolOutput": {
+      "truncated": "[Sortie de l'outil tronquée : {{characters, number}} caractères omis.]",
+      "binary": "[Sortie binaire de l'outil non affichée.]",
+      "binaryWithSize": "[Sortie binaire de l'outil non affichée ({{characters, number}} caractères).]",
+      "tooLarge": "[Sortie structurée de l'outil non affichée car elle est trop volumineuse.]",
+      "tooDeep": "[Sortie structurée de l'outil non affichée car elle est trop profondément imbriquée.]"
+    },
     "loadingEarlierMessages": "Chargement des messages pr\u00e9c\u00e9dents"
   },
   "folderPicker": {

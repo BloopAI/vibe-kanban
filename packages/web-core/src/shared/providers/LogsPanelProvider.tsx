@@ -101,7 +101,7 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
       setLogsPanelContent({
         type: 'tool',
         toolName,
-        content: prepareToolResultForPanel(value),
+        ...prepareToolResultForPanel(value),
         command,
       });
     },
