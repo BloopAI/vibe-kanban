@@ -20,8 +20,10 @@ interface ChatSubagentEntryProps {
   description: string;
   subagentType?: string | null;
   resultContent?: string | null;
+  resultNotice?: string;
   expanded?: boolean;
   onToggle?: () => void;
+  onViewFullOutput?: () => void;
   className?: string;
   status?: ToolStatusLike;
   workspaceId?: string;
@@ -37,14 +39,16 @@ export function ChatSubagentEntry({
   description,
   subagentType,
   resultContent,
+  resultNotice,
   expanded = false,
   onToggle,
+  onViewFullOutput,
   className,
   status,
   workspaceId,
   renderMarkdown,
 }: ChatSubagentEntryProps) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'tasks']);
 
   // Determine status icon - consistent with ToolStatusDot
   const StatusIcon = useMemo(() => {
@@ -92,7 +96,7 @@ export function ChatSubagentEntry({
   }, [subagentType, t]);
 
   // Determine if we have content to show
-  const hasContent = Boolean(resultContent);
+  const hasContent = Boolean(resultContent || resultNotice);
   const isInteractive = Boolean(onToggle && hasContent);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isInteractive || event.target !== event.currentTarget) return;
@@ -156,9 +160,21 @@ export function ChatSubagentEntry({
           <div className="text-xs font-medium text-low pb-base uppercase tracking-wide">
             {t('conversation.output')}
           </div>
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            {renderMarkdown({ content: resultContent!, workspaceId })}
-          </div>
+          {resultContent && (
+            <div className="prose prose-sm dark:prose-invert max-w-none">
+              {renderMarkdown({ content: resultContent, workspaceId })}
+            </div>
+          )}
+          {resultNotice && <p className="text-sm text-low">{resultNotice}</p>}
+          {onViewFullOutput && (
+            <button
+              type="button"
+              onClick={onViewFullOutput}
+              className="mt-base text-sm text-brand hover:text-brand-hover"
+            >
+              {t('tasks:preview.logs.viewFull')}
+            </button>
+          )}
         </div>
       )}
     </div>

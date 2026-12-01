@@ -6,16 +6,34 @@ export const TOOL_OUTPUT_TRUNCATION_LIMIT = TOOL_OUTPUT_DISPLAY_LIMIT - 100;
 const BINARY_SAMPLE_LIMIT = 50_000;
 const STRUCTURED_SERIALIZATION_LIMIT = 50_000;
 const STRUCTURED_DEPTH_LIMIT = 20;
+const PANEL_STRUCTURED_DEPTH_LIMIT = 100;
 const ESCAPE_CHARACTER = 0x1b;
 
-type InspectionStatus = 'safe' | 'binary' | 'too_large';
+type InspectionFailure = 'binary' | 'too_large' | 'too_deep';
+type InspectionStatus = 'safe' | InspectionFailure;
 
 interface InspectionState {
-  size: number;
+  depthLimit: number;
+  remainingSize?: number;
+}
+
+interface ToolOutputPreview {
+  content: string;
+  notice?: string;
+  canViewFullOutput?: boolean;
 }
 
 function formatCharacterCount(count: number): string {
   return count.toLocaleString('en-US');
+}
+
+function isTextCharacter(code: number): boolean {
+  return (
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    (code >= 32 && (code < 127 || code > 159))
+  );
 }
 
 function isBinaryLike(content: string): boolean {
@@ -23,29 +41,29 @@ function isBinaryLike(content: string): boolean {
     return true;
   }
 
-  const sample = content.slice(0, BINARY_SAMPLE_LIMIT);
+  const sampleLength = Math.min(content.length, BINARY_SAMPLE_LIMIT);
   let controlCharacters = 0;
 
-  for (let index = 0; index < sample.length; index += 1) {
-    const code = sample.charCodeAt(index);
-
-    if (code === 0) {
-      return true;
+  for (let index = 0; index < sampleLength; index += 1) {
+    const code = content.charCodeAt(index);
+    if (isTextCharacter(code) || code === ESCAPE_CHARACTER) {
+      continue;
     }
 
-    const isControlCharacter =
-      (code < 32 && code !== 9 && code !== 10 && code !== 13 && code !== 27) ||
-      (code >= 127 && code <= 159);
-
-    if (isControlCharacter) {
-      controlCharacters += 1;
+    // Commands such as git ls-files -z use NULs to delimit text records.
+    if (
+      code === 0 &&
+      isTextCharacter(content.charCodeAt(index - 1)) &&
+      (index + 1 === content.length ||
+        isTextCharacter(content.charCodeAt(index + 1)))
+    ) {
+      continue;
     }
+
+    controlCharacters += 1;
   }
 
-  return (
-    controlCharacters >= 4 &&
-    controlCharacters / Math.max(sample.length, 1) >= 0.1
-  );
+  return controlCharacters >= 4 && controlCharacters / sampleLength >= 0.1;
 }
 
 function incompleteAnsiSequenceStart(
@@ -123,8 +141,11 @@ function safeTruncationIndex(content: string): number {
 }
 
 function addSize(state: InspectionState, amount: number): boolean {
-  state.size += amount;
-  return state.size <= STRUCTURED_SERIALIZATION_LIMIT;
+  if (state.remainingSize === undefined) {
+    return true;
+  }
+  state.remainingSize -= amount;
+  return state.remainingSize >= 0;
 }
 
 function escapedJsonStringLength(value: string, remaining: number): number {
@@ -167,23 +188,32 @@ function escapedJsonStringLength(value: string, remaining: number): number {
   return length;
 }
 
+function inspectString(
+  value: string,
+  state: InspectionState
+): InspectionStatus {
+  if (isBinaryLike(value)) {
+    return 'binary';
+  }
+  if (state.remainingSize === undefined) {
+    return 'safe';
+  }
+  return addSize(state, escapedJsonStringLength(value, state.remainingSize))
+    ? 'safe'
+    : 'too_large';
+}
+
 function inspectStructuredValue(
   value: JsonValue | undefined,
   depth: number,
   state: InspectionState
 ): InspectionStatus {
-  if (depth > STRUCTURED_DEPTH_LIMIT) {
-    return 'too_large';
+  if (depth > state.depthLimit) {
+    return 'too_deep';
   }
 
   if (typeof value === 'string') {
-    if (isBinaryLike(value)) {
-      return 'binary';
-    }
-    const remaining = STRUCTURED_SERIALIZATION_LIMIT - state.size;
-    return addSize(state, escapedJsonStringLength(value, remaining))
-      ? 'safe'
-      : 'too_large';
+    return inspectString(value, state);
   }
 
   if (value == null) {
@@ -195,7 +225,8 @@ function inspectStructuredValue(
   }
 
   if (typeof value === 'number') {
-    return addSize(state, JSON.stringify(value)?.length ?? 4)
+    return state.remainingSize === undefined ||
+      addSize(state, JSON.stringify(value)?.length ?? 4)
       ? 'safe'
       : 'too_large';
   }
@@ -244,14 +275,11 @@ function inspectStructuredValue(
         return 'too_large';
       }
     }
-    if (isBinaryLike(key)) {
-      return 'binary';
+    const keyStatus = inspectString(key, state);
+    if (keyStatus !== 'safe') {
+      return keyStatus;
     }
-    if (!addSize(state, (depth + 1) * 2)) {
-      return 'too_large';
-    }
-    const remaining = STRUCTURED_SERIALIZATION_LIMIT - state.size;
-    if (!addSize(state, escapedJsonStringLength(key, remaining) + 2)) {
+    if (!addSize(state, (depth + 1) * 2 + 2)) {
       return 'too_large';
     }
     const status = inspectStructuredValue(child, depth + 1, state);
@@ -269,39 +297,56 @@ function inspectStructuredValue(
   return addSize(state, depth * 2 + 1) ? 'safe' : 'too_large';
 }
 
-export function prepareToolOutputForDisplay(content: string): string {
+function binaryOutputNotice(content: string): string {
+  return `[Binary tool output not displayed (${formatCharacterCount(content.length)} characters).]`;
+}
+
+function structuredOutputNotice(status: InspectionFailure): string {
+  switch (status) {
+    case 'binary':
+      return '[Binary tool output not displayed.]';
+    case 'too_large':
+      return '[Structured tool output not displayed because it is too large.]';
+    case 'too_deep':
+      return '[Structured tool output not displayed because it is nested too deeply.]';
+  }
+}
+
+function prepareToolOutputForDisplay(content: string): ToolOutputPreview {
   if (isBinaryLike(content)) {
-    return `[Binary tool output not displayed (${formatCharacterCount(content.length)} characters).]`;
+    return { content: '', notice: binaryOutputNotice(content) };
   }
 
   if (content.length <= TOOL_OUTPUT_DISPLAY_LIMIT) {
-    return content;
+    return { content };
   }
 
   const cutoff = safeTruncationIndex(content);
   const omittedCharacters = content.length - cutoff;
-  return `${content.slice(0, cutoff)}\n\n[Tool output truncated: ${formatCharacterCount(omittedCharacters)} characters omitted.]`;
+  return {
+    content: content.slice(0, cutoff),
+    notice: `[Tool output truncated: ${formatCharacterCount(omittedCharacters)} characters omitted.]`,
+    canViewFullOutput: true,
+  };
 }
 
-export function prepareToolOutputForPanel(content: string): string {
-  if (isBinaryLike(content)) {
-    return `[Binary tool output not displayed (${formatCharacterCount(content.length)} characters).]`;
-  }
-
-  return content;
-}
-
-export function prepareToolResultForDisplay(value: JsonValue): string {
+export function prepareToolResultForDisplay(
+  value: JsonValue
+): ToolOutputPreview {
   if (typeof value === 'string') {
     return prepareToolOutputForDisplay(value);
   }
 
-  const status = inspectStructuredValue(value, 0, { size: 0 });
-  if (status === 'binary') {
-    return '[Binary tool output not displayed.]';
-  }
-  if (status === 'too_large') {
-    return '[Structured tool output not displayed because it is too large.]';
+  const status = inspectStructuredValue(value, 0, {
+    depthLimit: STRUCTURED_DEPTH_LIMIT,
+    remainingSize: STRUCTURED_SERIALIZATION_LIMIT,
+  });
+  if (status !== 'safe') {
+    return {
+      content: '',
+      notice: structuredOutputNotice(status),
+      canViewFullOutput: status !== 'binary',
+    };
   }
 
   return prepareToolOutputForDisplay(JSON.stringify(value, null, 2));
@@ -309,23 +354,29 @@ export function prepareToolResultForDisplay(value: JsonValue): string {
 
 export function prepareToolResultForPanel(value: JsonValue): string {
   if (typeof value === 'string') {
-    return prepareToolOutputForPanel(value);
+    return isBinaryLike(value) ? binaryOutputNotice(value) : value;
   }
 
-  const status = inspectStructuredValue(value, 0, { size: 0 });
-  if (status === 'binary') {
-    return '[Binary tool output not displayed.]';
-  }
-  if (status === 'too_large') {
-    return '[Structured tool output not displayed because it is too large.]';
+  const status = inspectStructuredValue(value, 0, {
+    depthLimit: PANEL_STRUCTURED_DEPTH_LIMIT,
+  });
+  if (status !== 'safe') {
+    return structuredOutputNotice(status);
   }
 
-  return JSON.stringify(value, null, 2);
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return structuredOutputNotice('too_large');
+    }
+    throw error;
+  }
 }
 
 export function prepareSubagentResultForDisplay(
   value: JsonValue | undefined
-): string | null {
+): ToolOutputPreview | null {
   if (!value) {
     return null;
   }

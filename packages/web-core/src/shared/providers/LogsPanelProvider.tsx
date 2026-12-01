@@ -9,14 +9,17 @@ import {
 import type { LogsPanelContent } from '@/shared/types/actions';
 import {
   useWorkspacePanelState,
+  useUiPreferencesStore,
   RIGHT_MAIN_PANEL_MODES,
 } from '@/shared/stores/useUiPreferencesStore';
+import { isMobileViewport } from '@/shared/hooks/useIsMobile';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import {
   LogsPanelActionsContext,
   LogsPanelContext,
 } from '@/shared/hooks/useLogsPanel';
-import { prepareToolOutputForPanel } from '@/shared/lib/toolOutputDisplay';
+import { prepareToolResultForPanel } from '@/shared/lib/toolOutputDisplay';
+import type { JsonValue } from 'shared/types';
 
 interface LogsPanelProviderProps {
   children: ReactNode;
@@ -88,14 +91,17 @@ export function LogsPanelProvider({ children }: LogsPanelProviderProps) {
   );
 
   const viewToolContentInPanel = useCallback(
-    (toolName: string, content: string, command?: string) => {
+    (toolName: string, value: JsonValue, command?: string) => {
       if (rightMainPanelModeRef.current !== RIGHT_MAIN_PANEL_MODES.LOGS) {
         setRightMainPanelMode(RIGHT_MAIN_PANEL_MODES.LOGS);
+      }
+      if (isMobileViewport()) {
+        useUiPreferencesStore.getState().setMobileActiveTab('logs');
       }
       setLogsPanelContent({
         type: 'tool',
         toolName,
-        content: prepareToolOutputForPanel(content),
+        content: prepareToolResultForPanel(value),
         command,
       });
     },
