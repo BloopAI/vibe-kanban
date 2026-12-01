@@ -11,10 +11,6 @@ import {
 import { cn } from '../lib/cn';
 import type { ToolStatusLike } from './ToolStatusDot';
 
-export interface ChatSubagentResultLike {
-  value?: unknown | null;
-}
-
 export interface ChatSubagentEntryRenderProps {
   content: string;
   workspaceId?: string;
@@ -23,9 +19,11 @@ export interface ChatSubagentEntryRenderProps {
 interface ChatSubagentEntryProps {
   description: string;
   subagentType?: string | null;
-  result?: ChatSubagentResultLike | null;
+  resultContent?: string | null;
+  resultNotice?: string;
   expanded?: boolean;
   onToggle?: () => void;
+  onViewFullOutput?: () => void;
   className?: string;
   status?: ToolStatusLike;
   workspaceId?: string;
@@ -40,15 +38,17 @@ interface ChatSubagentEntryProps {
 export function ChatSubagentEntry({
   description,
   subagentType,
-  result,
+  resultContent,
+  resultNotice,
   expanded = false,
   onToggle,
+  onViewFullOutput,
   className,
   status,
   workspaceId,
   renderMarkdown,
 }: ChatSubagentEntryProps) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'tasks']);
 
   // Determine status icon - consistent with ToolStatusDot
   const StatusIcon = useMemo(() => {
@@ -95,21 +95,8 @@ export function ChatSubagentEntry({
     return subagentType.charAt(0).toUpperCase() + subagentType.slice(1);
   }, [subagentType, t]);
 
-  // Extract the result content for display
-  const resultContent = useMemo(() => {
-    if (!result?.value) return null;
-
-    // Handle both string and object values
-    if (typeof result.value === 'string') {
-      return result.value;
-    }
-
-    // For JSON results, stringify with formatting
-    return JSON.stringify(result.value, null, 2);
-  }, [result]);
-
   // Determine if we have content to show
-  const hasContent = Boolean(resultContent);
+  const hasContent = Boolean(resultContent || resultNotice);
   const isInteractive = Boolean(onToggle && hasContent);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isInteractive || event.target !== event.currentTarget) return;
@@ -173,9 +160,21 @@ export function ChatSubagentEntry({
           <div className="text-xs font-medium text-low pb-base uppercase tracking-wide">
             {t('conversation.output')}
           </div>
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            {renderMarkdown({ content: resultContent!, workspaceId })}
-          </div>
+          {resultContent && (
+            <div className="prose prose-sm dark:prose-invert max-w-none">
+              {renderMarkdown({ content: resultContent, workspaceId })}
+            </div>
+          )}
+          {resultNotice && <p className="text-sm text-low">{resultNotice}</p>}
+          {onViewFullOutput && (
+            <button
+              type="button"
+              onClick={onViewFullOutput}
+              className="mt-base text-sm text-brand hover:text-brand-hover"
+            >
+              {t('tasks:preview.logs.viewFull')}
+            </button>
+          )}
         </div>
       )}
     </div>

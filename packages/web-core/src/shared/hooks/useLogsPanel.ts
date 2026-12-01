@@ -1,6 +1,7 @@
 import { useContext } from 'react';
 import { createHmrContext } from '@/shared/lib/hmrContext';
 import type { LogsPanelContent } from '@/shared/types/actions';
+import type { JsonValue } from 'shared/types';
 
 export interface LogsPanelContextValue {
   logsPanelContent: LogsPanelContent | null;
@@ -14,7 +15,7 @@ export interface LogsPanelContextValue {
   viewProcessInPanel: (processId: string) => void;
   viewToolContentInPanel: (
     toolName: string,
-    content: string,
+    value: JsonValue,
     command?: string
   ) => void;
   expandTerminal: () => void;
@@ -26,7 +27,7 @@ export interface LogsPanelActionsContextValue {
   viewProcessInPanel: (processId: string) => void;
   viewToolContentInPanel: (
     toolName: string,
-    content: string,
+    value: JsonValue,
     command?: string
   ) => void;
   expandTerminal: () => void;
