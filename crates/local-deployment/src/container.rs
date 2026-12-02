@@ -1334,8 +1334,13 @@ impl ContainerService for LocalContainerService {
             execution_process.id,
         );
 
-        let repos = WorkspaceRepo::find_repos_for_workspace(&self.db.pool, workspace.id).await?;
-        let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
+        let repos_with_target =
+            WorkspaceRepo::find_repos_with_target_branch_for_workspace(&self.db.pool, workspace.id)
+                .await?;
+        let repo_names: Vec<String> = repos_with_target
+            .iter()
+            .map(|r| r.repo.name.clone())
+            .collect();
         let repo_context = RepoContext::new(current_dir.clone(), repo_names);
 
         let config = self.config.read().await;
@@ -1351,9 +1356,47 @@ impl ContainerService for LocalContainerService {
             commit_reminder_prompt,
         );
 
-        // Always inject workspace/session context
-        env.insert("VK_WORKSPACE_ID", workspace.id.to_string());
-        env.insert("VK_WORKSPACE_BRANCH", &workspace.branch);
+        let latest_coding = ExecutionProcess::find_latest_by_workspace_and_run_reason(
+            &self.db.pool,
+            workspace.id,
+            &ExecutionProcessRunReason::CodingAgent,
+        )
+        .await
+        .ok()
+        .flatten();
+        let latest_coding_action = latest_coding
+            .as_ref()
+            .and_then(|ep| ep.executor_action().ok().cloned());
+        let coding_session_id = latest_coding
+            .as_ref()
+            .map(|ep| ep.session_id)
+            .unwrap_or(execution_process.session_id);
+        let executor_session_id =
+            CodingAgentTurn::find_latest_session_info(&self.db.pool, coding_session_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|info| info.session_id);
+        let repo_targets: Vec<RepoTarget<'_>> = repos_with_target
+            .iter()
+            .map(|r| RepoTarget {
+                name: &r.repo.name,
+                target_branch: &r.target_branch,
+            })
+            .collect();
+
+        // Always inject workspace/session/author context
+        inject_execution_context_env(
+            &mut env,
+            workspace.id,
+            &workspace.branch,
+            workspace.task_id,
+            execution_process.session_id,
+            &repo_targets,
+            executor_action,
+            latest_coding_action.as_ref(),
+            executor_session_id.as_deref(),
+        );
 
         // Create the child and stream, add to execution tracker with timeout
         let mut spawned = tokio::time::timeout(
@@ -1621,6 +1664,79 @@ impl ContainerService for LocalContainerService {
         Ok(())
     }
 }
+struct RepoTarget<'a> {
+    name: &'a str,
+    target_branch: &'a str,
+}
+
+fn resolve_target_branch<'a>(
+    repos: &'a [RepoTarget<'a>],
+    executor_action: &ExecutorAction,
+) -> Option<&'a str> {
+    let script_working_dir = match executor_action.typ() {
+        ExecutorActionType::ScriptRequest(req) => req.working_dir.as_deref(),
+        _ => None,
+    };
+
+    let matched_repo = match script_working_dir {
+        Some(wd) => repos.iter().find(|r| r.name == wd).or_else(|| {
+            let first_component = Path::new(wd).components().find_map(|c| match c {
+                std::path::Component::Normal(s) => s.to_str(),
+                _ => None,
+            })?;
+            repos.iter().find(|r| r.name == first_component)
+        }),
+        None => (repos.len() == 1).then(|| &repos[0]),
+    };
+
+    matched_repo
+        .map(|r| r.target_branch)
+        .filter(|branch| !branch.is_empty())
+}
+
+fn extract_author_executor(action: &ExecutorAction) -> Option<String> {
+    match action.typ() {
+        ExecutorActionType::CodingAgentInitialRequest(req) => Some(req.base_executor().to_string()),
+        ExecutorActionType::CodingAgentFollowUpRequest(req) => {
+            Some(req.base_executor().to_string())
+        }
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inject_execution_context_env(
+    env: &mut ExecutionEnv,
+    workspace_id: Uuid,
+    workspace_branch: &str,
+    task_id: Option<Uuid>,
+    session_id: Uuid,
+    repo_targets: &[RepoTarget<'_>],
+    executor_action: &ExecutorAction,
+    latest_coding_action: Option<&ExecutorAction>,
+    executor_session_id: Option<&str>,
+) {
+    env.insert("VK_WORKSPACE_ID", workspace_id.to_string());
+    env.insert("VK_WORKSPACE_BRANCH", workspace_branch);
+    env.insert("VK_SESSION_ID", session_id.to_string());
+
+    if let Some(task_id) = task_id {
+        env.insert("VK_TASK_ID", task_id.to_string());
+    }
+
+    if let Some(target_branch) = resolve_target_branch(repo_targets, executor_action) {
+        env.insert("VK_TARGET_BRANCH", target_branch);
+    }
+
+    if let Some(executor_name) = latest_coding_action.and_then(extract_author_executor) {
+        env.insert("VK_EXECUTOR", executor_name);
+    }
+
+    if let Some(exec_session_id) = executor_session_id.filter(|s| !s.is_empty()) {
+        env.insert("VK_EXECUTOR_SESSION_ID", exec_session_id);
+    }
+}
+
 fn success_exit_status() -> std::process::ExitStatus {
     #[cfg(unix)]
     {
@@ -1631,5 +1747,200 @@ fn success_exit_status() -> std::process::ExitStatus {
     {
         use std::os::windows::process::ExitStatusExt;
         ExitStatusExt::from_raw(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use executors::{
+        actions::{
+            review::{RepoReviewContext, ReviewRequest},
+            script::{ScriptContext, ScriptRequest, ScriptRequestLanguage},
+        },
+        executors::BaseCodingAgent,
+        profile::ExecutorConfig,
+    };
+
+    use super::*;
+
+    fn make_env(repo_names: Vec<&str>) -> ExecutionEnv {
+        ExecutionEnv::new(
+            RepoContext::new(
+                PathBuf::from("/tmp/workspace"),
+                repo_names.into_iter().map(String::from).collect(),
+            ),
+            false,
+            String::new(),
+        )
+    }
+
+    fn make_cleanup_script(working_dir: Option<&str>) -> ExecutorAction {
+        ExecutorAction::new(
+            ExecutorActionType::ScriptRequest(ScriptRequest {
+                script: "echo check".to_string(),
+                language: ScriptRequestLanguage::Bash,
+                context: ScriptContext::CleanupScript,
+                working_dir: working_dir.map(String::from),
+            }),
+            None,
+        )
+    }
+
+    #[test]
+    fn injects_full_context_for_single_repo_cleanup_script() {
+        let mut env = make_env(vec!["app"]);
+        let workspace_id = Uuid::new_v4();
+        let task_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        let repos = [RepoTarget {
+            name: "app",
+            target_branch: "main",
+        }];
+        let action = make_cleanup_script(Some("app"));
+        let coding_action = ExecutorAction::new(
+            ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
+                prompt: "implement feature".to_string(),
+                executor_config: ExecutorConfig::new(BaseCodingAgent::claude_code()),
+                working_dir: None,
+            }),
+            None,
+        );
+
+        inject_execution_context_env(
+            &mut env,
+            workspace_id,
+            "vk/feat-123",
+            Some(task_id),
+            session_id,
+            &repos,
+            &action,
+            Some(&coding_action),
+            Some("claude-sess-42"),
+        );
+
+        assert_eq!(
+            env.vars.get("VK_WORKSPACE_ID").map(String::as_str),
+            Some(workspace_id.to_string().as_str())
+        );
+        assert_eq!(
+            env.vars.get("VK_WORKSPACE_BRANCH").map(String::as_str),
+            Some("vk/feat-123")
+        );
+        assert_eq!(
+            env.vars.get("VK_SESSION_ID").map(String::as_str),
+            Some(session_id.to_string().as_str())
+        );
+        assert_eq!(
+            env.vars.get("VK_TASK_ID").map(String::as_str),
+            Some(task_id.to_string().as_str())
+        );
+        assert_eq!(
+            env.vars.get("VK_TARGET_BRANCH").map(String::as_str),
+            Some("main")
+        );
+        assert_eq!(
+            env.vars.get("VK_EXECUTOR").map(String::as_str),
+            Some("CLAUDE_CODE")
+        );
+        assert_eq!(
+            env.vars.get("VK_EXECUTOR_SESSION_ID").map(String::as_str),
+            Some("claude-sess-42")
+        );
+    }
+
+    #[test]
+    fn resolves_target_branch_for_multi_repo_and_nested_working_dir() {
+        let repos = [
+            RepoTarget {
+                name: "frontend",
+                target_branch: "main",
+            },
+            RepoTarget {
+                name: "backend",
+                target_branch: "develop",
+            },
+        ];
+
+        assert_eq!(
+            resolve_target_branch(&repos, &make_cleanup_script(Some("backend"))),
+            Some("develop")
+        );
+        assert_eq!(
+            resolve_target_branch(&repos, &make_cleanup_script(Some("backend/crates/api"))),
+            Some("develop")
+        );
+        assert_eq!(
+            resolve_target_branch(&repos, &make_cleanup_script(None)),
+            None
+        );
+        assert_eq!(
+            resolve_target_branch(&repos, &make_cleanup_script(Some("unknown-repo"))),
+            None
+        );
+    }
+
+    #[test]
+    fn extracts_follow_up_executor_and_ignores_non_coding_actions() {
+        let follow_up = ExecutorAction::new(
+            ExecutorActionType::CodingAgentFollowUpRequest(CodingAgentFollowUpRequest {
+                prompt: "fix test".to_string(),
+                session_id: "codex-sess-9".to_string(),
+                reset_to_message_id: None,
+                executor_config: ExecutorConfig::new(BaseCodingAgent::codex()),
+                working_dir: None,
+            }),
+            None,
+        );
+        assert_eq!(
+            extract_author_executor(&follow_up).as_deref(),
+            Some("CODEX")
+        );
+
+        let review = ExecutorAction::new(
+            ExecutorActionType::ReviewRequest(ReviewRequest {
+                executor_config: ExecutorConfig::new(BaseCodingAgent::gemini()),
+                context: Some(vec![RepoReviewContext {
+                    repo_id: Uuid::new_v4(),
+                    repo_name: "app".to_string(),
+                    base_commit: "abc1234".to_string(),
+                }]),
+                prompt: "review changes".to_string(),
+                session_id: None,
+                working_dir: None,
+            }),
+            None,
+        );
+        assert_eq!(extract_author_executor(&review), None);
+        assert_eq!(
+            extract_author_executor(&make_cleanup_script(Some("app"))),
+            None
+        );
+    }
+
+    #[test]
+    fn omits_optional_vars_when_absent_or_empty() {
+        let mut env = make_env(vec!["app"]);
+        let repos = [RepoTarget {
+            name: "app",
+            target_branch: "",
+        }];
+        let action = make_cleanup_script(None);
+
+        inject_execution_context_env(
+            &mut env,
+            Uuid::new_v4(),
+            "vk/no-task",
+            None,
+            Uuid::new_v4(),
+            &repos,
+            &action,
+            None,
+            Some(""),
+        );
+
+        assert!(!env.vars.contains_key("VK_TASK_ID"));
+        assert!(!env.vars.contains_key("VK_TARGET_BRANCH"));
+        assert!(!env.vars.contains_key("VK_EXECUTOR"));
+        assert!(!env.vars.contains_key("VK_EXECUTOR_SESSION_ID"));
     }
 }
