@@ -40,7 +40,10 @@ OMP supports these configuration options in Vibe Kanban:
 
 The model and mode lists are read live from OMP over [ACP](https://agentclientprotocol.com), so anything configured in OMP is selectable in Vibe Kanban.
 
+## MCP Servers
+
+Vibe Kanban reads and writes OMP's MCP servers in `~/.omp/agent/mcp.json`, so the servers you already configured for OMP appear in **Settings → MCP Servers** and any server added there is available to OMP runs. The file keeps its existing `$schema` field.
+
 ## Notes
 
-- MCP servers are not injected by Vibe Kanban yet; configure them in OMP's own config if you need them.
 - Sessions continue across follow-ups through ACP session loading.

@@ -4,9 +4,6 @@
 //! Copilot there is no registry lookup, no login helper and no fallback models:
 //! the model and mode lists come from the session itself, which the generic ACP
 //! discovery reads.
-//!
-//! shortcut: MCP servers are not injected (OMP keeps them in its own config), so
-//! `supports_mcp` is false until OMP exposes a writable MCP config file.
 
 use std::{path::Path, sync::Arc};
 
@@ -200,7 +197,14 @@ impl StandardCodingAgentExecutor for Omp {
     }
 
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
-        None
+        // OMP reads its MCP servers from this file; the shape is the canonical
+        // `mcpServers` map that the passthrough adapter already produces.
+        Some(
+            dirs::home_dir()?
+                .join(OMP_STATE_DIR)
+                .join("agent")
+                .join("mcp.json"),
+        )
     }
 
     fn get_availability_info(&self) -> AvailabilityInfo {
@@ -306,6 +310,27 @@ mod tests {
         assert_eq!(config.model.as_deref(), Some("glm-5.3"));
         assert_eq!(config.mode.as_deref(), Some("plan"));
         assert_eq!(config.permission, Some(PermissionPolicy::Plan));
+    }
+
+    #[test]
+    fn mcp_config_targets_omp_mcp_json() {
+        use crate::executors::CodingAgent;
+        let omp = Omp {
+            append_prompt: AppendPrompt::default(),
+            model: None,
+            cmd: CmdOverrides::default(),
+            agent_mode: None,
+            permission: None,
+            approvals: None,
+        };
+        let path = omp
+            .default_mcp_config_path()
+            .expect("OMP must expose its MCP config file");
+        assert!(
+            path.ends_with(".omp/agent/mcp.json"),
+            "unexpected MCP config path: {path:?}"
+        );
+        assert!(CodingAgent::Omp(omp).supports_mcp());
     }
 
     #[test]
