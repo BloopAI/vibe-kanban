@@ -224,6 +224,7 @@ fn generate_types_content() -> String {
         executors::executors::cursor::CursorAgent::decl(),
         executors::executors::copilot::Copilot::decl(),
         executors::executors::opencode::Opencode::decl(),
+        executors::executors::omp::Omp::decl(),
         executors::executors::qwen::QwenCode::decl(),
         executors::executors::droid::Droid::decl(),
         executors::executors::acp_server::AcpServer::decl(),
@@ -340,6 +341,10 @@ fn generate_schemas() -> Result<HashMap<&'static str, String>, serde_json::Error
         (
             "opencode",
             generate_json_schema::<executors::executors::opencode::Opencode>()?,
+        ),
+        (
+            "omp",
+            generate_json_schema::<executors::executors::omp::Omp>()?,
         ),
         (
             "qwen_code",

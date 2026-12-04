@@ -1,0 +1,46 @@
+---
+title: "OMP"
+description: "Set up Oh My Pi (OMP) as a coding agent"
+icon: /images/logos/omp-light.svg
+---
+
+<Steps>
+<Step title="Install OMP">
+  Install OMP from [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi) and make sure the `omp` binary is on your `PATH`.
+
+  ```bash
+  omp --version
+  ```
+</Step>
+
+<Step title="Authenticate OMP">
+  OMP uses the providers and credentials already configured on your machine (for example under `~/.omp`). Vibe Kanban starts OMP in ACP mode (`omp --mode acp`) and picks up that existing auth state, so no extra login step is needed.
+</Step>
+
+<Step title="Start Vibe Kanban">
+  Once `omp` is installed and configured, launch Vibe Kanban:
+
+  ```bash
+  npx vibe-kanban
+  ```
+
+  You can now select OMP when creating task attempts.
+</Step>
+</Steps>
+
+## Configuration Options
+
+OMP supports these configuration options in Vibe Kanban:
+
+- **Model**: Choose from the models OMP reports for your configured providers
+- **Permission Policy**:
+  - `Auto`: Runs with auto-approved tool permissions (default)
+  - `Ask`: Permission requests are sent to you for approval
+  - `Plan`: Starts in OMP's read-only plan mode
+
+The model and mode lists are read live from OMP over [ACP](https://agentclientprotocol.com), so anything configured in OMP is selectable in Vibe Kanban.
+
+## Notes
+
+- MCP servers are not injected by Vibe Kanban yet; configure them in OMP's own config if you need them.
+- Sessions continue across follow-ups through ACP session loading.
