@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use utils::http_headers::is_hop_by_hop_header;
+use utils::http_headers::{is_hop_by_hop_header, set_untrusted_content_headers};
 use ws_bridge::{bridge_axum_ws, connect_upstream_ws};
 
 use crate::{
@@ -125,11 +125,15 @@ fn relay_http_response(response: reqwest::Response) -> Response {
         }
     }
 
-    builder.body(body).unwrap_or_else(|_| {
+    let mut response = builder.body(body).unwrap_or_else(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to build preview route response",
         )
             .into_response()
-    })
+    });
+    // This route is served on the main server's origin, not the isolated
+    // preview origin, so the dev server's content must not run there.
+    set_untrusted_content_headers(response.headers_mut());
+    response
 }

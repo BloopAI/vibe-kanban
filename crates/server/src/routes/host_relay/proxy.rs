@@ -11,7 +11,7 @@ use axum::{
 };
 use deployment::Deployment;
 use relay_hosts::ProxiedResponse;
-use utils::http_headers::is_hop_by_hop_header;
+use utils::http_headers::{is_hop_by_hop_header, set_untrusted_content_headers};
 use uuid::Uuid;
 
 use crate::{DeploymentImpl, error::ApiError};
@@ -125,7 +125,7 @@ fn relay_http_response(response: ProxiedResponse) -> Response {
         }
     }
 
-    builder
+    let mut response = builder
         .body(Body::from_stream(response.body))
         .unwrap_or_else(|_| {
             (
@@ -133,5 +133,10 @@ fn relay_http_response(response: ProxiedResponse) -> Response {
                 "Failed to build relay proxy response",
             )
                 .into_response()
-        })
+        });
+    // Content from another host, such as a preview of its dev server
+    // (`/api/host/{id}/preview/...`), must not run on this server's origin if
+    // the browser loads it as a page.
+    set_untrusted_content_headers(response.headers_mut());
+    response
 }

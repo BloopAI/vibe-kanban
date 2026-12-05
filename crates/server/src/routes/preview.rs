@@ -10,9 +10,15 @@ use ws_bridge::{bridge_axum_ws, connect_upstream_ws};
 
 use crate::{
     DeploymentImpl,
-    middleware::{origin::preview_frame_ancestors, signed_ws::SignedWsUpgrade},
+    middleware::{
+        is_paired_peer_request, origin::preview_frame_ancestors, signed_ws::SignedWsUpgrade,
+    },
 };
 
+/// `/api/preview/{target_port}` serves a dev server on this machine to a paired
+/// device: that device's preview proxy reaches it through `/api/host/{id}/...`
+/// and the relay or WebRTC. It is not for this machine's own browser, which
+/// uses the isolated preview proxy origin instead.
 pub(super) fn api_router() -> Router<DeploymentImpl> {
     Router::new()
         .route("/preview/{target_port}", any(proxy_preview_request_no_tail))
@@ -25,11 +31,28 @@ pub fn subdomain_router(deployment: DeploymentImpl) -> Router {
         .with_state(deployment)
 }
 
-/// Refuses preview targets that are Vibe Kanban's own server or preview proxy.
+/// Refuses requests that do not come from a paired device, and preview
+/// targets that are Vibe Kanban's own server or preview proxy.
+///
+/// This route answers on the main server's origin. A page this machine's
+/// browser loaded from it would run as that origin, with full access to the
+/// local API, so the browser must not be able to load anything through it.
 /// Relayed previews (`/api/host/{id}/preview/{port}`) land here on the remote
 /// host, so this is where their target port is checked.
 #[allow(clippy::result_large_err)]
-fn check_preview_target(deployment: &DeploymentImpl, target_port: u16) -> Result<(), Response> {
+fn check_preview_request(
+    deployment: &DeploymentImpl,
+    target_port: u16,
+    request: &Request,
+) -> Result<(), Response> {
+    if !is_paired_peer_request(request) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "This route only serves previews to paired devices",
+        )
+            .into_response());
+    }
+
     let client_info = deployment.client_info();
     let backend_port = client_info.get_server_addr().map(|addr| addr.port());
     let proxy_port = client_info.get_preview_proxy_port();
@@ -57,7 +80,7 @@ async fn proxy_preview_request_no_tail(
     ws_upgrade: Result<SignedWsUpgrade, WebSocketUpgradeRejection>,
     request: Request,
 ) -> Response {
-    if let Err(response) = check_preview_target(&deployment, target_port) {
+    if let Err(response) = check_preview_request(&deployment, target_port, &request) {
         return response;
     }
     match ws_upgrade {
@@ -81,7 +104,7 @@ async fn proxy_preview_request(
     ws_upgrade: Result<SignedWsUpgrade, WebSocketUpgradeRejection>,
     request: Request,
 ) -> Response {
-    if let Err(response) = check_preview_target(&deployment, target_port) {
+    if let Err(response) = check_preview_request(&deployment, target_port, &request) {
         return response;
     }
     match ws_upgrade {
