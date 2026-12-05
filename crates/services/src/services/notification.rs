@@ -153,17 +153,34 @@ impl NotificationService {
 
 // --- Platform-specific push notification helpers (used by DefaultPushNotifier) ---
 
+/// AppleScript run by `osascript` for macOS notifications. The title and
+/// message are never part of the script source: they are passed as separate
+/// process arguments and read from `argv`, so they are always plain text.
+const MACOS_NOTIFICATION_SCRIPT: [&str; 3] = [
+    "on run argv",
+    r#"display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass""#,
+    "end run",
+];
+
+/// Build the `osascript` arguments for a macOS notification.
+fn macos_notification_args<'a>(title: &'a str, message: &'a str) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(MACOS_NOTIFICATION_SCRIPT.len() * 2 + 3);
+    for line in MACOS_NOTIFICATION_SCRIPT {
+        args.push("-e");
+        args.push(line);
+    }
+    // `--` ends option parsing, so a message starting with `-` (e.g. `-e`)
+    // cannot be read as another osascript option.
+    args.push("--");
+    args.push(message);
+    args.push(title);
+    args
+}
+
 /// Send macOS notification using osascript
 async fn send_macos_notification(title: &str, message: &str) {
-    let script = format!(
-        r#"display notification "{message}" with title "{title}" sound name "Glass""#,
-        message = message.replace('"', r#"\""#),
-        title = title.replace('"', r#"\""#)
-    );
-
     let _ = tokio::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
+        .args(macos_notification_args(title, message))
         .spawn();
 }
 
@@ -293,5 +310,36 @@ async fn wsl_to_windows_path(wsl_path: &std::path::Path) -> Option<String> {
             path_str
         );
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_notification_args_keep_input_out_of_script() {
+        let payload = r#"x\" & (do shell script "id") & \""#;
+        let title = format!("Workspace {payload}");
+        let message = format!("-e {payload}");
+
+        let args = macos_notification_args(&title, &message);
+
+        // The script itself is fixed and never contains user input.
+        let mut expected = Vec::new();
+        for line in MACOS_NOTIFICATION_SCRIPT {
+            expected.push("-e");
+            expected.push(line);
+        }
+        expected.push("--");
+        assert_eq!(&args[..expected.len()], expected.as_slice());
+        assert!(
+            args[..expected.len()]
+                .iter()
+                .all(|arg| !arg.contains("do shell script"))
+        );
+
+        // Title and message are passed through verbatim as argv items.
+        assert_eq!(&args[expected.len()..], [message.as_str(), title.as_str()]);
     }
 }
