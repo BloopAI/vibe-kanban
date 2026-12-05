@@ -22,7 +22,8 @@ use crate::{
     env::ExecutionEnv,
     executors::{
         acp_server::AcpServer, amp::Amp, claude::ClaudeCode, codex::Codex, copilot::Copilot,
-        cursor::CursorAgent, droid::Droid, gemini::Gemini, opencode::Opencode, qwen::QwenCode,
+        cursor::CursorAgent, droid::Droid, gemini::Gemini, omp::Omp, opencode::Opencode,
+        qwen::QwenCode,
     },
     logs::utils::patch,
     mcp_config::McpConfig,
@@ -38,6 +39,7 @@ pub mod copilot;
 pub mod cursor;
 pub mod droid;
 pub mod gemini;
+pub mod omp;
 pub mod opencode;
 #[cfg(feature = "qa-mode")]
 pub mod qa_mock;
@@ -109,6 +111,7 @@ pub enum CodingAgent {
     Gemini,
     Codex,
     Opencode,
+    Omp,
     #[serde(alias = "CURSOR")]
     CursorAgent,
     QwenCode,
@@ -164,6 +167,9 @@ impl BaseCodingAgent {
     pub fn opencode() -> Self {
         Self("OPENCODE".into())
     }
+    pub fn omp() -> Self {
+        Self("OMP".into())
+    }
     pub fn cursor_agent() -> Self {
         Self("CURSOR_AGENT".into())
     }
@@ -190,6 +196,7 @@ impl BaseCodingAgent {
             Self::claude_code(),
             Self::amp(),
             Self::opencode(),
+            Self::omp(),
             Self::gemini(),
             Self::copilot(),
             Self::codex(),
@@ -281,7 +288,7 @@ impl CodingAgent {
                 vec![BaseAgentCapability::SessionFork]
             }
             Self::CursorAgent(_) | Self::Copilot(_) => vec![BaseAgentCapability::SetupHelper],
-            Self::Amp(_) | Self::Droid(_) => vec![],
+            Self::Amp(_) | Self::Droid(_) | Self::Omp(_) => vec![],
             Self::AcpServer(_) => vec![],
             #[cfg(feature = "qa-mode")]
             Self::QaMock(_) => vec![], // QA mock doesn't need special capabilities

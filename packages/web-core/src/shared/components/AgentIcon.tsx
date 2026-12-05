@@ -21,6 +21,8 @@ export function getAgentName(
       return 'Codex';
     case 'OPENCODE':
       return 'OpenCode';
+    case 'OMP':
+      return 'OMP';
     case 'CURSOR_AGENT':
       return 'Cursor';
     case 'QWEN_CODE':
@@ -62,6 +64,9 @@ export function AgentIcon({ agent, className = 'h-4 w-4' }: AgentIconProps) {
       break;
     case 'OPENCODE':
       iconPath = `/agents/opencode${suffix}.svg`;
+      break;
+    case 'OMP':
+      iconPath = `/agents/omp${suffix}.svg`;
       break;
     case 'CURSOR_AGENT':
       iconPath = `/agents/cursor${suffix}.svg`;

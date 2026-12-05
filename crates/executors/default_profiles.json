@@ -63,6 +63,11 @@
           "autonomy": "skip-permissions-unsafe"
         }
       }
+    },
+    "OMP": {
+      "DEFAULT": {
+        "OMP": {}
+      }
     }
   }
 }
