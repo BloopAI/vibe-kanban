@@ -1,6 +1,6 @@
 [package]
 name = "server"
-version = "0.1.47"
+version = "0.1.48"
 edition = "2024"
 default-run = "server"
 
@@ -8,30 +8,30 @@ default-run = "server"
 uninlined_format_args = "allow"
 
 [dependencies]
-api-types = { path = "../api-types" , version = "0.1.47" }
-deployment = { path = "../deployment" , version = "0.1.47" }
-executors = { path = "../executors" , version = "0.1.47" }
-local-deployment = { path = "../local-deployment" , version = "0.1.47" }
-utils = { path = "../utils" , version = "0.1.47" }
-git = { path = "../git" , version = "0.1.47" }
-git-host = { path = "../git-host" , version = "0.1.47" }
-db = { path = "../db" , version = "0.1.47" }
-services = { path = "../services" , version = "0.1.47" }
-worktree-manager = { path = "../worktree-manager" , version = "0.1.47" }
-workspace-manager = { path = "../workspace-manager" , version = "0.1.47" }
-embedded-ssh = { path = "../embedded-ssh" , version = "0.1.47" }
-relay-control = { path = "../relay-control" , version = "0.1.47" }
-relay-protocol = { path = "../relay-protocol" , version = "0.1.47" }
-relay-ws = { path = "../relay-ws" , version = "0.1.47" }
-relay-client = { path = "../relay-client" , version = "0.1.47" }
-relay-hosts = { path = "../relay-hosts" , version = "0.1.47" }
-relay-types = { path = "../relay-types" , version = "0.1.47" }
-relay-tunnel-core = { path = "../relay-tunnel-core" , version = "0.1.47" }
-relay-webrtc = { path = "../relay-webrtc" , version = "0.1.47" }
-ws-bridge = { path = "../ws-bridge" , version = "0.1.47" }
-desktop-bridge = { path = "../desktop-bridge" , version = "0.1.47" }
-preview-proxy = { path = "../preview-proxy" , version = "0.1.47" }
-trusted-key-auth = { path = "../trusted-key-auth" , version = "0.1.47" }
+api-types = { path = "../api-types" , version = "0.1.48" }
+deployment = { path = "../deployment" , version = "0.1.48" }
+executors = { path = "../executors" , version = "0.1.48" }
+local-deployment = { path = "../local-deployment" , version = "0.1.48" }
+utils = { path = "../utils" , version = "0.1.48" }
+git = { path = "../git" , version = "0.1.48" }
+git-host = { path = "../git-host" , version = "0.1.48" }
+db = { path = "../db" , version = "0.1.48" }
+services = { path = "../services" , version = "0.1.48" }
+worktree-manager = { path = "../worktree-manager" , version = "0.1.48" }
+workspace-manager = { path = "../workspace-manager" , version = "0.1.48" }
+embedded-ssh = { path = "../embedded-ssh" , version = "0.1.48" }
+relay-control = { path = "../relay-control" , version = "0.1.48" }
+relay-protocol = { path = "../relay-protocol" , version = "0.1.48" }
+relay-ws = { path = "../relay-ws" , version = "0.1.48" }
+relay-client = { path = "../relay-client" , version = "0.1.48" }
+relay-hosts = { path = "../relay-hosts" , version = "0.1.48" }
+relay-types = { path = "../relay-types" , version = "0.1.48" }
+relay-tunnel-core = { path = "../relay-tunnel-core" , version = "0.1.48" }
+relay-webrtc = { path = "../relay-webrtc" , version = "0.1.48" }
+ws-bridge = { path = "../ws-bridge" , version = "0.1.48" }
+desktop-bridge = { path = "../desktop-bridge" , version = "0.1.48" }
+preview-proxy = { path = "../preview-proxy" , version = "0.1.48" }
+trusted-key-auth = { path = "../trusted-key-auth" , version = "0.1.48" }
 tokio = { workspace = true }
 shlex = "1.3.0"
 tokio-util = { version = "0.7", features = ["io"] }

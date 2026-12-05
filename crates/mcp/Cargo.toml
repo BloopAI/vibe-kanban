@@ -1,6 +1,6 @@
 [package]
 name = "mcp"
-version = "0.1.47"
+version = "0.1.48"
 edition = "2024"
 autobins = false
 
@@ -12,10 +12,10 @@ path = "src/bin/vibe_kanban_mcp.rs"
 uninlined_format_args = "allow"
 
 [dependencies]
-api-types = { path = "../api-types" , version = "0.1.47" }
-db = { path = "../db" , version = "0.1.47" }
-executors = { path = "../executors" , version = "0.1.47" }
-utils = { path = "../utils" , version = "0.1.47" }
+api-types = { path = "../api-types" , version = "0.1.48" }
+db = { path = "../db" , version = "0.1.48" }
+executors = { path = "../executors" , version = "0.1.48" }
+utils = { path = "../utils" , version = "0.1.48" }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
