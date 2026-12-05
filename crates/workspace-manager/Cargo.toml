@@ -1,13 +1,13 @@
 [package]
 name = "workspace-manager"
-version = "0.1.47"
+version = "0.1.48"
 edition = "2024"
 
 [dependencies]
-db = { path = "../db" , version = "0.1.47" }
-git = { path = "../git" , version = "0.1.47" }
-utils = { path = "../utils" , version = "0.1.47" }
-worktree-manager = { path = "../worktree-manager" , version = "0.1.47" }
+db = { path = "../db" , version = "0.1.48" }
+git = { path = "../git" , version = "0.1.48" }
+utils = { path = "../utils" , version = "0.1.48" }
+worktree-manager = { path = "../worktree-manager" , version = "0.1.48" }
 sqlx = "0.8.6"
 tokio = { workspace = true }
 thiserror = { workspace = true }

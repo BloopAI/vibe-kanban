@@ -1,6 +1,6 @@
 [package]
 name = "vibe-kanban-tauri"
-version = "0.1.47"
+version = "0.1.48"
 edition = "2024"
 
 [[bin]]
@@ -17,9 +17,9 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-notification = "2"
 
-server = { path = "../server" , version = "0.1.47" }
-services = { path = "../services" , version = "0.1.47" }
-utils = { path = "../utils" , version = "0.1.47" }
+server = { path = "../server" , version = "0.1.48" }
+services = { path = "../services" , version = "0.1.48" }
+utils = { path = "../utils" , version = "0.1.48" }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 
