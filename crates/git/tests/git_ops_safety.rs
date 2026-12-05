@@ -1347,3 +1347,77 @@ fn merge_base_ahead_of_task_should_error() {
         "Merge should error when base branch is ahead of task branch"
     );
 }
+
+/// Build a repo whose `origin` URL is a git option that runs a command
+/// (GHSA-4w59-4jrc-cmf3). Returns the repo path, the malicious URL, and the
+/// file the command would create if git ran it.
+fn setup_repo_with_option_remote_url(root: &TempDir) -> (PathBuf, String, PathBuf) {
+    let repo_path = root.path().join("repo");
+    let service = GitService::new();
+    service
+        .initialize_repo_with_main_branch(&repo_path)
+        .expect("init repo");
+    let repo = Repository::open(&repo_path).expect("open repo");
+    configure_user(&repo);
+
+    let marker = root.path().join("pwned");
+    let malicious_url = format!("--upload-pack=touch {}", marker.display());
+    let mut cfg = repo.config().unwrap();
+    cfg.set_str("remote.origin.url", &malicious_url).unwrap();
+    cfg.set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        .unwrap();
+
+    // A remote-tracking branch so `origin/main` resolves as a remote branch.
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.reference("refs/remotes/origin/main", head.id(), true, "test")
+        .unwrap();
+
+    (repo_path, malicious_url, marker)
+}
+
+#[test]
+fn remote_branch_status_rejects_option_like_remote_url() {
+    let td = TempDir::new().unwrap();
+    let (repo_path, _url, marker) = setup_repo_with_option_remote_url(&td);
+
+    let result =
+        GitService::new().get_remote_branch_status(&repo_path, "main", Some("origin/main"));
+
+    assert!(
+        matches!(
+            result,
+            Err(git::GitServiceError::GitCLI(GitCliError::UnsafeRemoteUrl(
+                _
+            )))
+        ),
+        "expected UnsafeRemoteUrl, got {result:?}"
+    );
+    assert!(!marker.exists(), "injected command ran during fetch");
+}
+
+#[test]
+fn cli_network_ops_reject_option_like_remote_url() {
+    let td = TempDir::new().unwrap();
+    let (repo_path, url, marker) = setup_repo_with_option_remote_url(&td);
+    let git_cli = GitCli::new();
+
+    let fetch = git_cli.fetch_with_refspec(&repo_path, &url, "+refs/heads/*:refs/remotes/origin/*");
+    assert!(
+        matches!(fetch, Err(GitCliError::UnsafeRemoteUrl(_))),
+        "fetch: {fetch:?}"
+    );
+
+    let push = git_cli.push(&repo_path, &url.replace("upload", "receive"), "main", false);
+    assert!(
+        matches!(push, Err(GitCliError::UnsafeRemoteUrl(_))),
+        "push: {push:?}"
+    );
+
+    let ls_remote = git_cli.check_remote_branch_exists(&repo_path, &url, "main");
+    assert!(
+        matches!(ls_remote, Err(GitCliError::UnsafeRemoteUrl(_))),
+        "ls-remote: {ls_remote:?}"
+    );
+
+    assert!(!marker.exists(), "injected command ran");
+}

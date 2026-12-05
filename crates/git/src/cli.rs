@@ -39,6 +39,21 @@ pub enum GitCliError {
     PushRejected(String),
     #[error("rebase in progress in this worktree")]
     RebaseInProgress,
+    #[error("refusing to use remote URL that starts with '-': {0}")]
+    UnsafeRemoteUrl(String),
+}
+
+/// Reject remote URLs that git could parse as a command-line option.
+///
+/// Remote URLs come from the repository's own config, which an untrusted
+/// repository controls. A value such as `--upload-pack=<cmd>` would otherwise
+/// make git run `<cmd>`. Call sites also pass `--` before the URL; this check
+/// gives a clear error instead of relying on git's own handling.
+fn ensure_safe_remote_url(remote_url: &str) -> Result<(), GitCliError> {
+    if remote_url.starts_with('-') {
+        return Err(GitCliError::UnsafeRemoteUrl(remote_url.to_string()));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Default)]
@@ -349,10 +364,12 @@ impl GitCli {
         remote_url: &str,
         refspec: &str,
     ) -> Result<(), GitCliError> {
+        ensure_safe_remote_url(remote_url)?;
         let envs = vec![(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"))];
 
         let args = [
             OsString::from("fetch"),
+            OsString::from("--"),
             OsString::from(remote_url),
             OsString::from(refspec),
         ];
@@ -372,6 +389,7 @@ impl GitCli {
         branch: &str,
         force: bool,
     ) -> Result<(), GitCliError> {
+        ensure_safe_remote_url(remote_url)?;
         let refspec = if force {
             format!("+refs/heads/{branch}:refs/heads/{branch}")
         } else {
@@ -381,6 +399,7 @@ impl GitCli {
 
         let args = [
             OsString::from("push"),
+            OsString::from("--"),
             OsString::from(remote_url),
             OsString::from(refspec),
         ];
@@ -399,11 +418,13 @@ impl GitCli {
         remote_url: &str,
         branch_name: &str,
     ) -> Result<bool, GitCliError> {
+        ensure_safe_remote_url(remote_url)?;
         let envs = vec![(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"))];
 
         let args = [
             OsString::from("ls-remote"),
             OsString::from("--heads"),
+            OsString::from("--"),
             OsString::from(remote_url),
             OsString::from(format!("refs/heads/{branch_name}")),
         ];
