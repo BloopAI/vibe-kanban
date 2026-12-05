@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use axum::{
     body::Body,
     extract::{FromRequestParts, Request, ws::WebSocketUpgrade},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, uri::Authority},
     response::{IntoResponse, Response},
 };
 use reqwest::Client;
@@ -75,11 +75,14 @@ enum PreviewWsBridgeError {
 }
 
 /// Headers that should be stripped from the proxied response.
+///
+/// The upstream CSP and `X-Frame-Options` would block the injected scripts and
+/// stop Vibe Kanban from framing the preview, so they are replaced by
+/// [`frame_ancestors_header`], which only lets Vibe Kanban's own UI frame it.
 const STRIP_RESPONSE_HEADERS: &[&str] = &[
     "content-security-policy",
     "content-security-policy-report-only",
     "x-frame-options",
-    "x-content-type-options",
     "transfer-encoding",
     "connection",
     "content-encoding",
@@ -363,28 +366,59 @@ fn rewrite_redirect_like_headers(
     }
 }
 
+/// Parses the `Host` header as exactly `{port}.localhost[:proxy_port]` or
+/// `{port}--{host_id}.localhost[:proxy_port]`. Anything else (bare IPs, other
+/// domains, extra labels) is rejected.
 fn extract_target_from_host(headers: &HeaderMap) -> Option<PreviewTarget> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
-    let subdomain = host.split('.').next()?;
-    let (port_str, relay_host_id) = match subdomain.split_once("--") {
+    let authority: Authority = host.trim().parse().ok()?;
+    let host_name = authority.host().trim_end_matches('.').to_ascii_lowercase();
+    let label = host_name.strip_suffix(".localhost")?;
+    let (port_str, relay_host_id) = match label.split_once("--") {
         Some((port_str, host_id_str)) => {
             let host_id = Uuid::parse_str(host_id_str).ok()?;
             (port_str, Some(host_id))
         }
-        None => (subdomain, None),
+        None => (label, None),
     };
 
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let port = port_str.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
     Some(PreviewTarget {
         port,
         relay_host_id,
     })
 }
 
+/// Ports the preview proxy must never forward to on this machine: Vibe
+/// Kanban's own server and the proxy itself. Proxying the server would put
+/// its API on a preview origin, where any page that can run script there
+/// could call it as a same-origin client.
+pub fn is_reserved_preview_port(port: u16, backend_port: u16, proxy_port: u16) -> bool {
+    port == 0 || port == backend_port || port == proxy_port
+}
+
+/// `Content-Security-Policy` sent with every proxied response, limiting who may
+/// frame the preview. `frame_ancestors` is the source list, e.g.
+/// `'self' http://localhost:3000`.
+fn frame_ancestors_header(frame_ancestors: &str) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!("frame-ancestors {frame_ancestors}")).ok()
+}
+
+/// Proxies a request to `{port}.localhost:{proxy_port}` to `localhost:{port}`.
+///
+/// `frame_ancestors` is the CSP source list of origins allowed to frame the
+/// preview (Vibe Kanban's own UI).
 pub async fn proxy_subdomain_request(
     service: &PreviewProxyService,
     backend_addr: SocketAddr,
     proxy_port: u16,
+    frame_ancestors: &str,
     request: Request,
 ) -> Response {
     let target = match extract_target_from_host(request.headers()) {
@@ -394,9 +428,26 @@ pub async fn proxy_subdomain_request(
         }
     };
 
+    // Relay targets are checked by the remote host against its own ports.
+    if target.relay_host_id.is_none()
+        && is_reserved_preview_port(target.port, backend_addr.port(), proxy_port)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            "Previewing Vibe Kanban's own ports is not allowed",
+        )
+            .into_response();
+    }
+
     let path = normalized_proxy_path(request.uri().path()).to_string();
 
-    proxy_impl(service, backend_addr, proxy_port, target, path, request).await
+    let mut response = proxy_impl(service, backend_addr, proxy_port, target, path, request).await;
+    if let Some(csp) = frame_ancestors_header(frame_ancestors) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, csp);
+    }
+    response
 }
 
 async fn proxy_impl(
@@ -926,6 +977,102 @@ mod tests {
             proxied
                 .iter()
                 .all(|(name, _)| *name != CONTENT_SECURITY_POLICY)
+        );
+    }
+
+    fn host_headers(host: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+        headers
+    }
+
+    #[test]
+    fn extract_target_from_host_accepts_port_subdomains() {
+        let target = extract_target_from_host(&host_headers("4000.localhost:3009")).unwrap();
+        assert_eq!(target.port, 4000);
+        assert!(target.relay_host_id.is_none());
+
+        let target = extract_target_from_host(&host_headers("4000.LOCALHOST.:3009")).unwrap();
+        assert_eq!(target.port, 4000);
+
+        let target = extract_target_from_host(&host_headers(
+            "4000--01234567-89ab-cdef-0123-456789abcdef.localhost:3009",
+        ))
+        .unwrap();
+        assert_eq!(target.port, 4000);
+        assert!(target.relay_host_id.is_some());
+    }
+
+    #[test]
+    fn extract_target_from_host_rejects_non_preview_hosts() {
+        for host in [
+            "127.0.0.1:3009",
+            "localhost:3009",
+            "4000.example.com:3009",
+            "4000.evil.localhost:3009",
+            "evil.4000.localhost:3009",
+            "0.localhost:3009",
+            "+4000.localhost:3009",
+            "70000.localhost:3009",
+            "4000--not-a-uuid.localhost:3009",
+            "[::1]:3009",
+        ] {
+            assert!(
+                extract_target_from_host(&host_headers(host)).is_none(),
+                "{host} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn reserved_preview_ports_include_backend_and_proxy() {
+        assert!(is_reserved_preview_port(37277, 37277, 45009));
+        assert!(is_reserved_preview_port(45009, 37277, 45009));
+        assert!(is_reserved_preview_port(0, 37277, 45009));
+        assert!(!is_reserved_preview_port(4000, 37277, 45009));
+    }
+
+    #[tokio::test]
+    async fn proxy_subdomain_request_refuses_backend_and_proxy_ports() {
+        let service = PreviewProxyService::new();
+        let backend_addr: SocketAddr = "127.0.0.1:37277".parse().unwrap();
+        for host in ["37277.localhost:45009", "45009.localhost:45009"] {
+            let request = Request::builder()
+                .uri("/")
+                .header(header::HOST, host)
+                .body(Body::empty())
+                .unwrap();
+            let response = proxy_subdomain_request(
+                &service,
+                backend_addr,
+                45009,
+                "'self' http://localhost:37277",
+                request,
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{host}");
+        }
+    }
+
+    #[test]
+    fn collect_response_headers_keeps_nosniff() {
+        let mut upstream_headers = HeaderMap::new();
+        upstream_headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        upstream_headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+
+        let proxied = collect_response_headers(&upstream_headers, true);
+        assert_eq!(proxied.len(), 1);
+        assert_eq!(proxied[0].0, header::X_CONTENT_TYPE_OPTIONS);
+    }
+
+    #[test]
+    fn frame_ancestors_header_formats_policy() {
+        assert_eq!(
+            frame_ancestors_header("'self' http://localhost:3000").unwrap(),
+            "frame-ancestors 'self' http://localhost:3000"
         );
     }
 

@@ -37,6 +37,10 @@
   
   // === Command Receiver ===
   window.addEventListener('message', function(event) {
+    // Only the Vibe Kanban UI framing this page may send commands.
+    if (window.parent === window || event.source !== window.parent) {
+      return;
+    }
     if (!event.data || event.data.source !== COMMAND_SOURCE) {
       return;
     }

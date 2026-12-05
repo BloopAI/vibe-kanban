@@ -62,6 +62,9 @@ struct AccessPolicy {
     hosts: Vec<String>,
     /// Origins allowed on top of same-origin requests.
     origins: Vec<OriginKey>,
+    /// CSP sources, besides this machine's loopback origins, that may frame
+    /// preview proxy responses (see [`preview_frame_ancestors`]).
+    frame_ancestor_sources: Vec<String>,
 }
 
 impl AccessPolicy {
@@ -102,7 +105,29 @@ impl AccessPolicy {
         hosts.sort();
         hosts.dedup();
 
-        Self { hosts, origins }
+        let mut frame_ancestor_sources: Vec<String> = split_list(allowed_origins)
+            .filter_map(origin_csp_sources)
+            .flatten()
+            .chain(hosts.iter().filter_map(|host| host_csp_source(host)))
+            .collect();
+        frame_ancestor_sources.sort();
+        frame_ancestor_sources.dedup();
+
+        Self {
+            hosts,
+            origins,
+            frame_ancestor_sources,
+        }
+    }
+
+    fn preview_frame_ancestors(&self, main_port: u16) -> String {
+        let mut sources = vec![
+            "'self'".to_string(),
+            format!("http://localhost:{main_port}"),
+            format!("http://127.0.0.1:{main_port}"),
+        ];
+        sources.extend(self.frame_ancestor_sources.iter().cloned());
+        sources.join(" ")
     }
 
     fn allows_host(&self, host: &str) -> bool {
@@ -129,6 +154,13 @@ fn policy() -> &'static AccessPolicy {
 #[allow(clippy::result_large_err)]
 pub fn validate_host<B>(req: &mut Request<B>) -> Result<(), Response> {
     check_host(req, policy())
+}
+
+/// The CSP `frame-ancestors` source list for preview proxy responses: the
+/// preview may only be framed by Vibe Kanban's own UI (served on `main_port`,
+/// or from an origin or host the user allowed) and by the previewed app itself.
+pub fn preview_frame_ancestors(main_port: u16) -> String {
+    policy().preview_frame_ancestors(main_port)
 }
 
 /// Checks `Host` (see [`validate_host`]), then `Origin`.
@@ -266,6 +298,61 @@ fn parse_host_entry(entry: &str) -> Option<String> {
     };
     let name = normalize_host_name(&name);
     (!name.is_empty()).then_some(name)
+}
+
+/// Whether `host` can be written in a CSP host-source as is. IPv6 literals
+/// cannot, and anything outside these characters could inject directives.
+fn is_csp_safe_host(host: &str) -> bool {
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+
+fn is_loopback_name(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// CSP sources for an entry of `VK_ALLOWED_ORIGINS`. A loopback origin is
+/// listed under both `localhost` and `127.0.0.1`, since the UI may be opened
+/// through either.
+fn origin_csp_sources(origin: &str) -> Option<Vec<String>> {
+    let url = Url::parse(origin).ok()?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = normalize_host_name(url.host_str()?);
+    if !is_csp_safe_host(&host) {
+        return None;
+    }
+    let port = url.port_or_known_default()?;
+    let hosts = if is_loopback_name(&host) {
+        vec!["localhost".to_string(), "127.0.0.1".to_string()]
+    } else {
+        vec![host]
+    };
+    Some(
+        hosts
+            .into_iter()
+            .map(|host| format!("{scheme}://{host}:{port}"))
+            .collect(),
+    )
+}
+
+/// CSP source for an allowed hostname (`VK_ALLOWED_HOSTS` or `HOST`), on any
+/// port, since a reverse proxy may serve the UI on a port of its own. Loopback
+/// and wildcard addresses are skipped: those would let any local service
+/// frame the preview.
+fn host_csp_source(host: &str) -> Option<String> {
+    if is_loopback_name(host)
+        || host.ends_with(".localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified())
+        || !is_csp_safe_host(host)
+    {
+        return None;
+    }
+    Some(format!("{host}:*"))
 }
 
 fn split_list(value: Option<&str>) -> impl Iterator<Item = &str> {
@@ -583,5 +670,34 @@ mod tests {
 
         // Explicit default port matches implicit
         assert!(check(Some("http://192.168.1.20:80"), Some("192.168.1.20")).is_ok());
+    }
+
+    #[test]
+    fn preview_frame_ancestors_default_is_loopback_main_port_only() {
+        assert_eq!(
+            default_policy().preview_frame_ancestors(37277),
+            "'self' http://localhost:37277 http://127.0.0.1:37277"
+        );
+    }
+
+    #[test]
+    fn preview_frame_ancestors_includes_allowed_origins_and_hosts() {
+        let policy = AccessPolicy::from_values(
+            Some("vk.example.com, 127.0.0.1, 0.0.0.0, [::1], foo.localhost"),
+            Some("http://localhost:3000, https://ui.example.com, javascript:alert(1)"),
+            Some("0.0.0.0"),
+        );
+        assert_eq!(
+            policy.preview_frame_ancestors(37277),
+            "'self' http://localhost:37277 http://127.0.0.1:37277 \
+             http://127.0.0.1:3000 http://localhost:3000 https://ui.example.com:443 \
+             ui.example.com:* vk.example.com:*"
+        );
+    }
+
+    #[test]
+    fn host_csp_source_rejects_directive_injection() {
+        assert_eq!(host_csp_source("evil.com;script-src"), None);
+        assert_eq!(host_csp_source("evil com"), None);
     }
 }
