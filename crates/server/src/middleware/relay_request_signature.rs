@@ -423,6 +423,17 @@ fn unix_timestamp_now() -> Result<i64, ()> {
     i64::try_from(duration.as_secs()).map_err(|_| ())
 }
 
+/// Whether a request that reached a handler came from a paired device: over
+/// the relay with a verified signature (added by [`relay_request_guard`]), or
+/// over a WebRTC data channel. A browser on this machine can send neither.
+pub fn is_paired_peer_request(request: &Request) -> bool {
+    request
+        .extensions()
+        .get::<RelayRequestSignatureContext>()
+        .is_some()
+        || is_webrtc_peer_request(request)
+}
+
 fn is_webrtc_peer_request(request: &Request) -> bool {
     request.headers().contains_key(WEBRTC_PEER_HEADER)
 }
@@ -853,6 +864,40 @@ mod tests {
             .insert(WEBRTC_PEER_HEADER, "1".parse().unwrap());
 
         assert_eq!(status(&app, request).await, StatusCode::UNAUTHORIZED);
+    }
+
+    /// `/api/preview` serves only paired devices (GHSA-wqwj-87v4-mgm2).
+    #[tokio::test]
+    async fn only_signed_relay_and_webrtc_requests_are_paired_peers() {
+        let peer = paired_peer().await;
+        let api = Router::new()
+            .route(
+                "/preview/{port}",
+                get(|request: Request| async move {
+                    if super::is_paired_peer_request(&request) {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                }),
+            )
+            .layer(from_fn_with_state(peer.server.clone(), test_guard));
+        let app = Router::new().nest("/api", api);
+        let uri = "/api/preview/3000";
+
+        assert_eq!(
+            status(&app, request(Method::GET, uri, false)).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(&app, request(Method::GET, uri, true)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(&app, signed_request(&peer, Method::GET, uri)).await,
+            StatusCode::OK
+        );
+        assert_eq!(status(&app, webrtc_peer_request(uri)).await, StatusCode::OK);
     }
 }
 
