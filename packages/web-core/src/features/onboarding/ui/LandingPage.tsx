@@ -368,7 +368,7 @@ export function LandingPage() {
                 <code>--yolo</code> by default. Always review what agents are
                 doing.{' '}
                 <a
-                  href="https://www.vibekanban.com/docs/getting-started#safety-notice"
+                  href="https://www.vibekanban.com/docs/settings/agent-configurations"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-brand hover:underline"
