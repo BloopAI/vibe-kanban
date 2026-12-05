@@ -158,16 +158,29 @@ async fn handoff_complete(
     Query(query): Query<HandoffCompleteQuery>,
 ) -> Result<Response<String>, ApiError> {
     if let Some(error) = query.error {
+        // Only report errors for a handoff this server actually started, so a
+        // crafted link cannot put attacker-chosen text on the local origin.
+        if deployment
+            .take_oauth_handoff(&query.handoff_id)
+            .await
+            .is_none()
+        {
+            return Ok(simple_html_response(
+                StatusCode::BAD_REQUEST,
+                "OAuth handoff not found or already completed",
+            ));
+        }
+        let error: String = error.chars().take(MAX_REFLECTED_ERROR_CHARS).collect();
         return Ok(simple_html_response(
             StatusCode::BAD_REQUEST,
-            format!("OAuth authorization failed: {error}"),
+            &format!("OAuth authorization failed: {error}"),
         ));
     }
 
     let Some(app_code) = query.app_code.clone() else {
         return Ok(simple_html_response(
             StatusCode::BAD_REQUEST,
-            "Missing app_code in callback".to_string(),
+            "Missing app_code in callback",
         ));
     };
 
@@ -180,7 +193,7 @@ async fn handoff_complete(
             );
             return Ok(simple_html_response(
                 StatusCode::BAD_REQUEST,
-                "OAuth handoff not found or already completed".to_string(),
+                "OAuth handoff not found or already completed",
             ));
         }
     };
@@ -207,7 +220,7 @@ async fn handoff_complete(
 
     let is_desktop = query.source.as_deref() == Some("desktop");
     Ok(close_window_response(
-        format!("Signed in with {provider}. You can return to the app."),
+        &format!("Signed in with {provider}. You can return to the app."),
         is_desktop,
     ))
 }
@@ -432,7 +445,53 @@ fn hash_sha256_hex(input: &str) -> String {
     output
 }
 
-fn simple_html_response(status: StatusCode, message: String) -> Response<String> {
+/// Longest `error` value from the OAuth callback that is shown on the page.
+const MAX_REFLECTED_ERROR_CHARS: usize = 200;
+
+/// Content-Security-Policy for the standalone OAuth pages. Scripts are blocked
+/// unless a nonce is given, so injected markup cannot run on the local origin.
+fn auth_page_csp(script_nonce: Option<&str>) -> String {
+    let script_src = match script_nonce {
+        Some(nonce) => format!("'nonce-{nonce}'"),
+        None => "'none'".to_string(),
+    };
+    format!(
+        "default-src 'none'; script-src {script_src}; \
+         style-src 'unsafe-inline' https://fonts.googleapis.com; \
+         font-src https://fonts.gstatic.com; img-src data:; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+}
+
+/// Escapes text for use in HTML element content and attribute values.
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for c in input.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn auth_page_response(status: StatusCode, body: String, csp: String) -> Response<String> {
+    Response::builder()
+        .status(status)
+        .header("content-type", "text/html; charset=utf-8")
+        .header("content-security-policy", csp)
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "no-store")
+        .body(body)
+        .unwrap()
+}
+
+fn simple_html_response(status: StatusCode, message: &str) -> Response<String> {
+    let message = escape_html(message);
     let body = format!(
         r#"<!doctype html>
 <html>
@@ -453,23 +512,23 @@ fn simple_html_response(status: StatusCode, message: String) -> Response<String>
   </body>
 </html>"#
     );
-    Response::builder()
-        .status(status)
-        .header("content-type", "text/html; charset=utf-8")
-        .body(body)
-        .unwrap()
+    auth_page_response(status, body, auth_page_csp(None))
 }
 
-fn close_window_response(message: String, skip_auto_close: bool) -> Response<String> {
-    let script = if skip_auto_close {
-        "" // Desktop app: leave the tab open so the user sees the message
-    } else {
-        "<script>\
-           window.addEventListener('load', () => {\
-             try { window.close(); } catch (err) {}\
-             setTimeout(() => { window.close(); }, 150);\
-           });\
-         </script>"
+fn close_window_response(message: &str, skip_auto_close: bool) -> Response<String> {
+    let message = escape_html(message);
+    let nonce = (!skip_auto_close).then(generate_secret);
+    let script = match &nonce {
+        // Desktop app: leave the tab open so the user sees the message
+        None => String::new(),
+        Some(nonce) => format!(
+            "<script nonce=\"{nonce}\">\
+               window.addEventListener('load', () => {{\
+                 try {{ window.close(); }} catch (err) {{}}\
+                 setTimeout(() => {{ window.close(); }}, 150);\
+               }});\
+             </script>"
+        ),
     };
     let body = format!(
         r#"<!doctype html>
@@ -492,10 +551,64 @@ fn close_window_response(message: String, skip_auto_close: bool) -> Response<Str
   </body>
 </html>"#
     );
+    auth_page_response(StatusCode::OK, body, auth_page_csp(nonce.as_deref()))
+}
 
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "text/html; charset=utf-8")
-        .body(body)
-        .unwrap()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XSS: &str = "<img src=x onerror=alert(1)><script>alert(2)</script>\"'&";
+
+    fn csp(response: &Response<String>) -> &str {
+        response
+            .headers()
+            .get("content-security-policy")
+            .expect("CSP header")
+            .to_str()
+            .unwrap()
+    }
+
+    #[test]
+    fn escape_html_escapes_markup() {
+        assert_eq!(
+            escape_html(XSS),
+            "&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;&quot;&#x27;&amp;"
+        );
+    }
+
+    #[test]
+    fn error_page_escapes_message_and_blocks_scripts() {
+        let response = simple_html_response(StatusCode::BAD_REQUEST, XSS);
+        let body = response.body();
+        assert!(!body.contains("<img src=x"));
+        assert!(!body.contains("<script"));
+        assert!(body.contains("&lt;script&gt;alert(2)&lt;/script&gt;"));
+        assert!(csp(&response).contains("script-src 'none'"));
+        assert!(csp(&response).starts_with("default-src 'none'"));
+    }
+
+    #[test]
+    fn close_page_escapes_message_and_allows_only_its_own_script() {
+        let response = close_window_response(XSS, false);
+        let body = response.body();
+        assert!(!body.contains("<img src=x"));
+        assert!(!body.contains("<script>"));
+        assert_eq!(body.matches("<script nonce=\"").count(), 1);
+
+        let policy = csp(&response);
+        let nonce = policy
+            .split("'nonce-")
+            .nth(1)
+            .and_then(|rest| rest.split('\'').next())
+            .expect("nonce in CSP");
+        assert!(body.contains(&format!("<script nonce=\"{nonce}\">")));
+    }
+
+    #[test]
+    fn desktop_close_page_has_no_script() {
+        let response = close_window_response("Signed in", true);
+        assert!(!response.body().contains("<script"));
+        assert!(csp(&response).contains("script-src 'none'"));
+    }
 }
