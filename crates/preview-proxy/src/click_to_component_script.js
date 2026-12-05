@@ -785,6 +785,8 @@
 
   // --- Message listener ---
   window.addEventListener('message', function(event) {
+    // Only the Vibe Kanban UI framing this page may send commands.
+    if (window.parent === window || event.source !== window.parent) return;
     if (!event.data || event.data.source !== SOURCE) return;
     if (event.data.type === 'toggle-inspect') {
       setInspectMode(event.data.payload && event.data.payload.active);

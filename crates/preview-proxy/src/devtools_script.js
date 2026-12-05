@@ -211,7 +211,28 @@
     return result;
   };
 
+  // Commands may only come from the Vibe Kanban UI framing this page. The
+  // proxy's CSP frame-ancestors restricts who that parent can be.
+  function isFromParent(event) {
+    return window.parent !== window && event.source === window.parent;
+  }
+
+  // Only same-origin http(s) URLs: anything else (javascript:, data:, another
+  // origin) would let the sender run script in, or escape, this preview.
+  function resolveGotoUrl(url) {
+    if (typeof url !== 'string' || !url) return null;
+    try {
+      var target = new URL(url, location.href);
+      if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+      if (target.origin !== location.origin) return null;
+      return target.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
   window.addEventListener('message', function(event) {
+    if (!isFromParent(event)) return;
     if (!event.data || event.data.source !== SOURCE || event.data.type !== 'navigate') {
       return;
     }
@@ -230,13 +251,14 @@
         location.reload();
         break;
       case 'goto':
-        if (payload.url) {
+        var gotoUrl = resolveGotoUrl(payload.url);
+        if (gotoUrl) {
           navStack = navStack.slice(0, navIndex + 1);
-          navStack.push(payload.url);
+          navStack.push(gotoUrl);
           navIndex = navStack.length - 1;
           saveNavState();
           sendNavigation();
-          location.href = payload.url;
+          location.href = gotoUrl;
         }
         break;
     }
