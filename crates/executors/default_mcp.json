@@ -14,6 +14,13 @@
       "CONTEXT7_API_KEY": "YOUR_API_KEY"
     }
   },
+  "floo": {
+    "type": "http",
+    "url": "https://api.getfloo.com/mcp",
+    "headers": {
+      "Authorization": "Bearer YOUR_FLOO_KEY"
+    }
+  },
   "playwright": {
     "command": "npx",
     "args": [
@@ -56,6 +63,11 @@
       "description": "Fetch up-to-date documentation and code examples",
       "url": "https://github.com/upstash/context7",
       "icon": "mcp/context7logo.png"
+    },
+    "floo": {
+      "name": "Floo",
+      "description": "Build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage",
+      "url": "https://getfloo.com/docs/guides/mcp"
     },
     "playwright": {
       "name": "Playwright",
