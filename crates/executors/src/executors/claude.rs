@@ -2698,8 +2698,11 @@ struct ClaudeToolCallInfo {
 pub struct AskUserQuestionInputItem {
     pub question: String,
     pub header: String,
+    #[serde(default)]
     pub options: Vec<AskUserQuestionInputOption>,
-    #[serde(rename = "multiSelect")]
+    // Optional in the tool schema. Without a default, a question that omits it
+    // falls through to ClaudeToolData::Unknown and renders as an empty card.
+    #[serde(rename = "multiSelect", default)]
     pub multi_select: bool,
 }
 
@@ -2707,6 +2710,7 @@ pub struct AskUserQuestionInputItem {
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct AskUserQuestionInputOption {
     pub label: String,
+    #[serde(default)]
     pub description: String,
 }
 
@@ -3286,5 +3290,43 @@ mod tests {
         let control_request_json = r#"{"type":"control_request","request_id":"f559d907-b139-475b-addd-79c05591eb99","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"./gradlew :web:testApi","timeout":300000,"description":"Run API tests"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"./gradlew :web:testApi:"}],"behavior":"allow","destination":"localSettings"}],"tool_use_id":"toolu_014PR3WXsJfiftSCbjcjEbeM"}}"#;
         let parsed: ClaudeJson = serde_json::from_str(control_request_json).unwrap();
         assert!(matches!(parsed, ClaudeJson::ControlRequest { .. }));
+    }
+}
+
+#[cfg(test)]
+mod ask_user_question_tests {
+    use super::ClaudeToolData;
+
+    fn questions(json: &str) -> Vec<super::AskUserQuestionInputItem> {
+        match serde_json::from_str::<ClaudeToolData>(json) {
+            Ok(ClaudeToolData::AskUserQuestion { questions }) => questions,
+            other => panic!("expected AskUserQuestion, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_questions_with_optional_fields_missing() {
+        let full = r#"{"name":"AskUserQuestion","input":{"questions":[{"question":"q","header":"h","options":[{"label":"a","description":"d"}],"multiSelect":false}]}}"#;
+        assert_eq!(questions(full).len(), 1);
+
+        let no_multi = r#"{"name":"AskUserQuestion","input":{"questions":[{"question":"q","header":"h","options":[{"label":"a","description":"d"}]}]}}"#;
+        let q = questions(no_multi);
+        assert_eq!(q.len(), 1);
+        assert!(!q[0].multi_select);
+
+        let no_desc = r#"{"name":"AskUserQuestion","input":{"questions":[{"question":"q","header":"h","options":[{"label":"a"}],"multiSelect":true}]}}"#;
+        let q = questions(no_desc);
+        assert_eq!(q[0].options.len(), 1);
+        assert_eq!(q[0].options[0].label, "a");
+        assert_eq!(q[0].options[0].description, "");
+        assert!(q[0].multi_select);
+
+        let no_options =
+            r#"{"name":"AskUserQuestion","input":{"questions":[{"question":"q","header":"h"}]}}"#;
+        assert!(questions(no_options)[0].options.is_empty());
+
+        // extra fields from newer CLI versions are ignored
+        let with_preview = r#"{"name":"AskUserQuestion","input":{"questions":[{"question":"q","header":"h","options":[{"label":"a","description":"d","preview":"p"}],"multiSelect":false}]}}"#;
+        assert_eq!(questions(with_preview).len(), 1);
     }
 }
