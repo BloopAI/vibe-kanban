@@ -14,7 +14,7 @@ fn normalize_pattern(pattern: &str) -> String {
 }
 
 /// Copy project files from source to target directory based on glob patterns.
-/// Skips files that already exist at target with same size.
+/// Skips files that already exist at the target.
 pub(crate) fn copy_project_files_impl(
     source_dir: &Path,
     target_dir: &Path,
@@ -109,9 +109,28 @@ fn copy_single_file(
     {
         fs::create_dir_all(parent)?;
     }
+    // Keep the direct path for small config files. Large, untracked assets
+    // can exhaust the workspace setup timeout when copied byte by byte.
+    const CLONE_THRESHOLD: u64 = 1024 * 1024;
+    if canonical_file.metadata()?.len() >= CLONE_THRESHOLD {
+        return Ok(clone_asset(&canonical_file, &target_file)?);
+    }
     fs::copy(source_file, &target_file)?;
 
     Ok(true)
+}
+
+fn clone_asset(source: &Path, target: &Path) -> std::io::Result<bool> {
+    // clone_file replaces its destination, so stage on the same filesystem
+    // and publish without clobbering a file created during workspace setup.
+    let staging = tempfile::tempdir_in(target.parent().unwrap_or(Path::new(".")))?;
+    let staged = tempfile::TempPath::try_from_path(staging.path().join("asset"))?;
+    throng_engine::fastcopy::clone_file(source, &staged)?;
+    match staged.persist_noclobber(target) {
+        Ok(()) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.error),
+    }
 }
 
 #[cfg(test)]
@@ -307,6 +326,36 @@ mod tests {
         let target_file = target_dir.path().join("src/lib.rs");
         assert!(target_file.exists());
         assert_eq!(fs::read_to_string(target_file).unwrap(), "library code");
+    }
+
+    #[test]
+    fn large_assets_are_independent_and_leave_no_staging_files() {
+        let src = TempDir::new().unwrap();
+        let dst = TempDir::new().unwrap();
+        let bytes = vec![42; 1024 * 1024];
+        let original = src.path().join("fixture.bin");
+        let copy = dst.path().join("fixture.bin");
+        fs::write(&original, &bytes).unwrap();
+
+        copy_project_files_impl(src.path(), dst.path(), "*.bin").unwrap();
+
+        assert_eq!(fs::read(&copy).unwrap(), bytes);
+        fs::write(&copy, "edited").unwrap();
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(fs::read_dir(dst.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publishing_an_asset_preserves_an_existing_destination() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("original");
+        let dst = dir.path().join("existing");
+        fs::write(&src, "source").unwrap();
+        fs::write(&dst, "keep me").unwrap();
+
+        assert!(!clone_asset(&src, &dst).unwrap());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "keep me");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[cfg(unix)]
