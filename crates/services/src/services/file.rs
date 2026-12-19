@@ -48,7 +48,7 @@ fn sanitize_filename(name: &str) -> String {
     // Truncate to reasonable length to avoid filesystem limits
     let max_len = 50;
     if clean.len() > max_len {
-        clean[..max_len].to_string()
+        utils::text::truncate_to_char_boundary(&clean, max_len).to_string()
     } else if clean.is_empty() {
         "file".to_string()
     } else {
@@ -283,5 +283,26 @@ impl FileService {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_filename;
+
+    #[test]
+    fn sanitize_filename_truncates_without_splitting_utf8() {
+        // 60 CJK characters are 180 bytes, so the 50-byte limit falls inside a
+        // character and must be moved back to the previous boundary.
+        let name = format!("{}.txt", "漢".repeat(60));
+        let sanitized = sanitize_filename(&name);
+
+        assert!(sanitized.len() <= 50);
+        assert_eq!(sanitized, "漢".repeat(16));
+    }
+
+    #[test]
+    fn sanitize_filename_keeps_short_ascii_names() {
+        assert_eq!(sanitize_filename("My Report.PDF"), "my_report");
     }
 }
