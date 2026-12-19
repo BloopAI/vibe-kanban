@@ -194,6 +194,7 @@ impl<'a> InvitationRepository<'a> {
         &self,
         token: &str,
         user_id: Uuid,
+        user_email: &str,
     ) -> Result<(Organization, MemberRole), IdentityError> {
         let mut tx = super::begin_tx(self.pool).await?;
 
@@ -248,6 +249,11 @@ impl<'a> InvitationRepository<'a> {
             ));
         }
 
+        if !invitation_email_matches(&invitation.email, user_email) {
+            tx.rollback().await?;
+            return Err(IdentityError::InvitationEmailMismatch);
+        }
+
         if is_member(&mut *tx, invitation.organization_id, user_id).await? {
             tx.rollback().await?;
             return Err(IdentityError::InvitationError(
@@ -281,5 +287,34 @@ impl<'a> InvitationRepository<'a> {
             .await?;
 
         Ok((organization, invitation.role))
+    }
+}
+
+/// Invitations are bound to the email address they were sent to: only the
+/// account owning that address may redeem them.
+fn invitation_email_matches(invitation_email: &str, user_email: &str) -> bool {
+    invitation_email
+        .trim()
+        .eq_ignore_ascii_case(user_email.trim())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invitation_email_matches;
+
+    #[test]
+    fn invitation_email_match_is_case_insensitive() {
+        assert!(invitation_email_matches(
+            " Alice@Example.com ",
+            "alice@example.com"
+        ));
+    }
+
+    #[test]
+    fn invitation_email_mismatch_is_rejected() {
+        assert!(!invitation_email_matches(
+            "alice@example.com",
+            "bob@example.com"
+        ));
     }
 }
