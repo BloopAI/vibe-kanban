@@ -119,7 +119,7 @@ fn select_project(projects: &[ClaudeProject]) -> Result<SessionSelection, Review
         return Ok(SessionSelection::Skipped);
     }
 
-    let project = &projects[selection];
+    let project = &projects[selection - 1];
     let sessions = discover_sessions(project)?;
 
     // Return all session paths from this project
