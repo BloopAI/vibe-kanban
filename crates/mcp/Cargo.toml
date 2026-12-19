@@ -13,6 +13,7 @@ uninlined_format_args = "allow"
 
 [dependencies]
 api-types = { path = "../api-types" , version = "0.1.48" }
+chrono = { version = "0.4", features = ["serde"] }
 db = { path = "../db" , version = "0.1.48" }
 executors = { path = "../executors" , version = "0.1.48" }
 utils = { path = "../utils" , version = "0.1.48" }

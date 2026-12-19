@@ -6,6 +6,7 @@ use api_types::{
     ListPullRequestsResponse, ListTagsResponse, MutationResponse, PullRequestStatus,
     SearchIssuesRequest, SortDirection, UpdateIssueRequest,
 };
+use chrono::{DateTime, Utc};
 use rmcp::{
     ErrorData, handler::server::wrapper::Parameters, model::CallToolResult, schemars, tool,
     tool_router,
@@ -216,6 +217,14 @@ struct McpUpdateIssueRequest {
         description = "Parent issue ID to set this as a subissue. Pass null to un-nest from parent."
     )]
     parent_issue_id: Option<Option<Uuid>>,
+    #[schemars(
+        description = "Start date in ISO 8601 / RFC 3339 format (e.g. '2026-01-15T09:00:00Z'). Pass null to clear."
+    )]
+    start_date: Option<Option<DateTime<Utc>>>,
+    #[schemars(
+        description = "Target date in ISO 8601 / RFC 3339 format (e.g. '2026-02-01T17:00:00Z'). Pass null to clear."
+    )]
+    target_date: Option<Option<DateTime<Utc>>>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -481,7 +490,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Update an existing issue's title, description, or status. `issue_id` is required. `title`, `description`, and `status` are optional."
+        description = "Update an existing issue's title, description, status, priority, parent, start date, or target date. `issue_id` is required; all other fields are optional."
     )]
     async fn update_issue(
         &self,
@@ -492,6 +501,8 @@ impl McpServer {
             status,
             priority,
             parent_issue_id,
+            start_date,
+            target_date,
         }): Parameters<McpUpdateIssueRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         // First get the issue to know its project_id for status resolution
@@ -534,8 +545,8 @@ impl McpServer {
             title,
             description: expanded_description,
             priority,
-            start_date: None,
-            target_date: None,
+            start_date,
+            target_date,
             completed_at: None,
             sort_order: None,
             parent_issue_id,
