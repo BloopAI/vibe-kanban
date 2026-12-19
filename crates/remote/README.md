@@ -23,6 +23,9 @@ SELF_HOST_LOCAL_AUTH_PASSWORD=
 
 # Optional
 PUBLIC_BASE_URL=http://localhost:3000
+# Extra origins allowed as OAuth return targets, comma-separated (the API origin
+# and http loopback are always allowed).
+OAUTH_RETURN_TO_ALLOWED_ORIGINS=
 VITE_RELAY_API_BASE_URL=http://localhost:8082
 VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY=
 LOOPS_EMAIL_API_KEY=

@@ -3,6 +3,7 @@ use std::env;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use secrecy::SecretString;
 use thiserror::Error;
+use url::Url;
 
 #[derive(Debug, Clone)]
 pub struct RemoteServerConfig {
@@ -373,6 +374,7 @@ pub struct AuthConfig {
     local: Option<LocalAuthConfig>,
     jwt_secret: SecretString,
     public_base_url: String,
+    allowed_return_to_origins: Vec<Url>,
 }
 
 impl AuthConfig {
@@ -415,12 +417,18 @@ impl AuthConfig {
         let public_base_url =
             env::var("SERVER_PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:8081".into());
 
+        let allowed_return_to_origins = match env::var("OAUTH_RETURN_TO_ALLOWED_ORIGINS") {
+            Ok(value) if !value.trim().is_empty() => parse_allowed_origins(&value)?,
+            _ => Vec::new(),
+        };
+
         Ok(Self {
             github,
             google,
             local,
             jwt_secret,
             public_base_url,
+            allowed_return_to_origins,
         })
     }
 
@@ -443,6 +451,30 @@ impl AuthConfig {
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
     }
+
+    pub fn allowed_return_to_origins(&self) -> &[Url] {
+        &self.allowed_return_to_origins
+    }
+}
+
+fn parse_allowed_origins(value: &str) -> Result<Vec<Url>, ConfigError> {
+    let mut origins = Vec::new();
+
+    for raw in value.split(',') {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+
+        let origin = Url::parse(raw)
+            .map_err(|_| ConfigError::InvalidVar("OAUTH_RETURN_TO_ALLOWED_ORIGINS"))?;
+        if !matches!(origin.scheme(), "http" | "https") || origin.host_str().is_none() {
+            return Err(ConfigError::InvalidVar("OAUTH_RETURN_TO_ALLOWED_ORIGINS"));
+        }
+        origins.push(origin);
+    }
+
+    Ok(origins)
 }
 
 fn validate_jwt_secret(secret: &str) -> Result<(), ConfigError> {
