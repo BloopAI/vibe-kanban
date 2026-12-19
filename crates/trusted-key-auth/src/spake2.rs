@@ -7,7 +7,9 @@ use crate::error::TrustedKeyAuthError;
 const SPAKE2_CLIENT_ID: &[u8] = b"vibe-kanban-browser";
 const SPAKE2_SERVER_ID: &[u8] = b"vibe-kanban-server";
 pub const ENROLLMENT_CODE_LENGTH: usize = 6;
-const ENROLLMENT_CODE_CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// Crockford's Base32 alphabet: it omits I, L, O and U, which are easy to
+// confuse with 1, 0 and V when a code is read off a screen and typed back in.
+const ENROLLMENT_CODE_CHARSET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 #[derive(Debug)]
 pub struct Spake2StartOutcome {
@@ -98,7 +100,18 @@ mod tests {
         assert_eq!(code.len(), ENROLLMENT_CODE_LENGTH);
         assert!(
             code.bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+                .all(|byte| ENROLLMENT_CODE_CHARSET.contains(&byte))
         );
+    }
+
+    #[test]
+    fn enrollment_code_charset_excludes_ambiguous_characters() {
+        for ambiguous in *b"ILOU" {
+            assert!(
+                !ENROLLMENT_CODE_CHARSET.contains(&ambiguous),
+                "charset should not contain {}",
+                ambiguous as char
+            );
+        }
     }
 }
