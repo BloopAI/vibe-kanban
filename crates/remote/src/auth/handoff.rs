@@ -103,6 +103,7 @@ pub struct OAuthHandoffService {
     providers: Arc<ProviderRegistry>,
     jwt: Arc<JwtService>,
     public_origin: String,
+    allowed_return_to_origins: Vec<Url>,
 }
 
 impl OAuthHandoffService {
@@ -111,6 +112,7 @@ impl OAuthHandoffService {
         providers: Arc<ProviderRegistry>,
         jwt: Arc<JwtService>,
         public_origin: String,
+        allowed_return_to_origins: Vec<Url>,
     ) -> Self {
         let trimmed_origin = public_origin.trim_end_matches('/').to_string();
         Self {
@@ -118,6 +120,7 @@ impl OAuthHandoffService {
             providers,
             jwt,
             public_origin: trimmed_origin,
+            allowed_return_to_origins,
         }
     }
 
@@ -138,7 +141,11 @@ impl OAuthHandoffService {
 
         let return_to_url =
             Url::parse(return_to).map_err(|_| HandoffError::InvalidReturnUrl(return_to.into()))?;
-        if !is_allowed_return_to(&return_to_url, &self.public_origin) {
+        if !is_allowed_return_to(
+            &return_to_url,
+            &self.public_origin,
+            &self.allowed_return_to_origins,
+        ) {
             return Err(HandoffError::InvalidReturnUrl(return_to.into()));
         }
 
@@ -488,25 +495,36 @@ fn is_valid_challenge(challenge: &str) -> bool {
         && challenge.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
-fn is_allowed_return_to(url: &Url, public_origin: &str) -> bool {
+fn is_allowed_return_to(url: &Url, public_origin: &str, allowed_origins: &[Url]) -> bool {
+    // Local web UI and desktop clients are served from a dynamically assigned
+    // loopback port, so any port is fine on http loopback.
     if url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
     {
         return true;
     }
 
-    if url.scheme() == "https"
-        && Url::parse(public_origin).ok().is_some_and(|public_url| {
-            public_url.scheme() == "https"
-                && public_url.host_str().is_some()
-                && url.host_str() == public_url.host_str()
-        })
+    if Url::parse(public_origin)
+        .ok()
+        .is_some_and(|public_url| has_same_origin(url, &public_url))
     {
         return true;
     }
 
-    // Log and allow web-hosted clients. Rely on PKCE for security.
-    tracing::info!(%url, "allowing external redirect URL");
-    true
+    if allowed_origins
+        .iter()
+        .any(|allowed| has_same_origin(url, allowed))
+    {
+        return true;
+    }
+
+    tracing::warn!(%url, "rejected OAuth redirect URL outside the allowed origins");
+    false
+}
+
+fn has_same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
 }
 
 fn hash_sha256_hex(input: &str) -> String {
@@ -603,5 +621,42 @@ mod tests {
         ));
         assert!(!is_valid_challenge("not-hex"));
         assert!(!is_valid_challenge(""));
+    }
+
+    #[test]
+    fn return_to_origin_validation() {
+        let public_origin = "https://app.example.com";
+        let allowed_origins = vec![Url::parse("https://cloud.example.com").unwrap()];
+
+        let allowed = [
+            "http://localhost:5173/account/complete",
+            "http://127.0.0.1:3000/api/auth/handoff/complete",
+            "http://[::1]:3000/api/auth/handoff/complete",
+            "https://app.example.com/account/complete",
+            "https://app.example.com:443/account/complete",
+            "https://cloud.example.com/account/complete",
+        ];
+        for url in allowed {
+            assert!(
+                is_allowed_return_to(&Url::parse(url).unwrap(), public_origin, &allowed_origins),
+                "expected {url} to be allowed"
+            );
+        }
+
+        let rejected = [
+            "https://attacker.example/callback",
+            "https://app.example.com.attacker.example/callback",
+            "https://app.example.com:8443/account/complete",
+            "http://app.example.com/account/complete",
+            "https://cloud.example.com:8443/account/complete",
+            "http://localhost.attacker.example/callback",
+            "https://app.example.com@attacker.example/callback",
+        ];
+        for url in rejected {
+            assert!(
+                !is_allowed_return_to(&Url::parse(url).unwrap(), public_origin, &allowed_origins),
+                "expected {url} to be rejected"
+            );
+        }
     }
 }
