@@ -540,7 +540,7 @@ impl GitCli {
     ) -> Result<String, GitCliError> {
         let out = self
             .git(worktree_path, ["merge-base", "--fork-point", a, b])
-            .unwrap_or(self.git(worktree_path, ["merge-base", a, b])?);
+            .or_else(|_| self.git(worktree_path, ["merge-base", a, b]))?;
         Ok(out.trim().to_string())
     }
 
