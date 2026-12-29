@@ -89,7 +89,7 @@ export function IssueWorkspacesSectionContainer({
 
       return {
         id: workspace.id,
-        localWorkspaceId: workspace.local_workspace_id,
+        localWorkspaceId: localWorkspace?.id ?? null,
         name: workspace.name,
         archived: workspace.archived,
         filesChanged: workspace.files_changed ?? 0,
