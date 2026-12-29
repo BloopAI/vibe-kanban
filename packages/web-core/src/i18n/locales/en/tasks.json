@@ -146,7 +146,9 @@
       "edit": "Edit message",
       "scrollToPreviousMessage": "Go to previous message",
       "reset": "Reset",
-      "resetTooltip": "Reset to this point"
+      "resetTooltip": "Reset to this point",
+      "exportChat": "Export chat as text",
+      "exportChatLoading": "Export is available once the full history has loaded"
     },
     "approval": {
       "conflictWarning": "Conflicted files need manual resolution",

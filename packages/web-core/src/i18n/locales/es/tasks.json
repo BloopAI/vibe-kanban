@@ -403,7 +403,9 @@
       "edit": "Editar mensaje",
       "scrollToPreviousMessage": "Go to previous message",
       "reset": "Restablecer",
-      "resetTooltip": "Restablecer a este punto"
+      "resetTooltip": "Restablecer a este punto",
+      "exportChat": "Exportar chat como texto",
+      "exportChatLoading": "La exportación estará disponible cuando se cargue todo el historial"
     },
     "approval": {
       "conflictWarning": "Los archivos en conflicto necesitan resolución manual",
