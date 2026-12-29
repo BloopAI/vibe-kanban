@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { DownloadSimpleIcon } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import {
@@ -18,6 +20,8 @@ import WYSIWYGEditor from '@/shared/components/WYSIWYGEditor';
 import { useApprovalFeedbackOptional } from '../model/contexts/ApprovalFeedbackContext';
 import { useMessageEditContext } from '../model/contexts/MessageEditContext';
 import { useEntries, useTokenUsage } from '../model/contexts/EntriesContext';
+import { formatChatTranscript } from '../model/formatChatTranscript';
+import { downloadBlobUrl } from '@/shared/lib/attachmentUtils';
 import { useExecutionProcesses } from '@/shared/hooks/useExecutionProcesses';
 import { useReviewOptional } from '@/shared/hooks/useReview';
 import { useActions } from '@/shared/hooks/useActions';
@@ -168,6 +172,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     mode === 'existing-session' ? props.onStartNewSession : undefined;
 
   const sessionId = session?.id;
+  const { t } = useTranslation('tasks');
   const queryClient = useQueryClient();
   const hostId = useHostId();
 
@@ -206,7 +211,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   }, [appNavigation, workspaceId]);
 
   // Get entries early to extract pending approval for scratch key
-  const { entries } = useEntries();
+  const { entries, isHistoryComplete } = useEntries();
   const tokenUsageInfo = useTokenUsage();
 
   // Extract user messages for turn navigation
@@ -790,6 +795,28 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     [toolbarActionsList, actionCtx, handleToolbarAction]
   );
 
+  const handleExportChat = useCallback(() => {
+    const url = URL.createObjectURL(
+      new Blob([formatChatTranscript(entries)], {
+        type: 'text/plain;charset=utf-8',
+      })
+    );
+    void downloadBlobUrl(url, `chat-${sessionId?.slice(0, 8)}.txt`).finally(
+      () => URL.revokeObjectURL(url)
+    );
+  }, [entries, sessionId]);
+
+  const exportChatItem = {
+    id: 'export-chat',
+    icon: DownloadSimpleIcon,
+    label: t('conversation.actions.exportChat'),
+    tooltip: isHistoryComplete
+      ? t('conversation.actions.exportChat')
+      : t('conversation.actions.exportChatLoading'),
+    disabled: !isHistoryComplete || entries.length === 0,
+    onClick: handleExportChat,
+  };
+
   // Handle approve action
   const handleApprove = useCallback(async () => {
     if (!pendingApproval) return;
@@ -1043,7 +1070,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         onRenameSession: handleRenameSession,
       }}
       toolbarActions={{
-        items: toolbarActionItems,
+        items: sessionId
+          ? [...toolbarActionItems, exportChatItem]
+          : toolbarActionItems,
       }}
       onPrCommentClick={
         actionCtx.hasOpenPR ? handleInsertPrComments : undefined

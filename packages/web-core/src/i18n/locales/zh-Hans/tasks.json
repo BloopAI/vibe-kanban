@@ -403,7 +403,9 @@
       "edit": "编辑消息",
       "scrollToPreviousMessage": "Go to previous message",
       "reset": "重置",
-      "resetTooltip": "重置到此时点"
+      "resetTooltip": "重置到此时点",
+      "exportChat": "将聊天导出为文本",
+      "exportChatLoading": "完整历史记录加载后即可导出"
     },
     "approval": {
       "conflictWarning": "冲突文件需要手动解决",

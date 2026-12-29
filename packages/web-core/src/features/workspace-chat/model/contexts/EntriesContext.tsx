@@ -9,12 +9,15 @@ import type { TokenUsageInfo } from 'shared/types';
 
 interface EntriesContextType {
   entries: PatchTypeWithKey[];
+  /** False while older history is still loading, so `entries` is partial. */
+  isHistoryComplete: boolean;
   setEntries: (entries: PatchTypeWithKey[]) => void;
   reset: () => void;
 }
 
 interface EntriesActionsContextType {
   setEntries: (entries: PatchTypeWithKey[]) => void;
+  setHistoryComplete: (isComplete: boolean) => void;
   reset: () => void;
 }
 
@@ -53,6 +56,7 @@ interface EntriesProviderProps {
 
 export const EntriesProvider = ({ children }: EntriesProviderProps) => {
   const [entries, setEntriesState] = useState<PatchTypeWithKey[]>([]);
+  const [isHistoryComplete, setHistoryComplete] = useState(false);
   const [tokenUsageInfo, setTokenUsageInfoState] =
     useState<TokenUsageInfo | null>(null);
 
@@ -66,16 +70,17 @@ export const EntriesProvider = ({ children }: EntriesProviderProps) => {
 
   const reset = useCallback(() => {
     setEntriesState([]);
+    setHistoryComplete(false);
     setTokenUsageInfoState(null);
   }, []);
 
   const entriesValue = useMemo(
-    () => ({ entries, setEntries, reset }),
-    [entries, setEntries, reset]
+    () => ({ entries, isHistoryComplete, setEntries, reset }),
+    [entries, isHistoryComplete, setEntries, reset]
   );
 
   const entriesActionsValue = useMemo(
-    () => ({ setEntries, reset }),
+    () => ({ setEntries, setHistoryComplete, reset }),
     [setEntries, reset]
   );
 

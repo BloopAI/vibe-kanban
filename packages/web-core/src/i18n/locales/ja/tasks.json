@@ -403,7 +403,9 @@
       "edit": "メッセージを編集",
       "scrollToPreviousMessage": "Go to previous message",
       "reset": "リセット",
-      "resetTooltip": "この時点にリセット"
+      "resetTooltip": "この時点にリセット",
+      "exportChat": "チャットをテキストでエクスポート",
+      "exportChatLoading": "履歴がすべて読み込まれるとエクスポートできます"
     },
     "approval": {
       "conflictWarning": "競合するファイルは手動で解決する必要があります",

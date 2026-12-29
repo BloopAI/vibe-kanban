@@ -20,6 +20,8 @@ export interface UseConversationHistoryResult {
   isFirstTurn: boolean;
   /** Whether background batches are still loading older history entries */
   isLoadingHistory: boolean;
+  /** Whether every finished execution process has been loaded */
+  isHistoryComplete: boolean;
 }
 import {
   MIN_INITIAL_ENTRIES,
@@ -39,6 +41,7 @@ export const useConversationHistory = ({
   const displayedExecutionProcesses = useRef<ExecutionProcessStateStore>({});
   const loadedInitialEntries = useRef(false);
   const emittedEmptyInitialRef = useRef(false);
+  const failedProcessIdsRef = useRef<Set<string>>(new Set());
   const streamingProcessIdsRef = useRef<Set<string>>(new Set());
   const onTimelineUpdatedRef = useRef<
     UseConversationHistoryParams['onTimelineUpdated'] | null
@@ -47,6 +50,7 @@ export const useConversationHistory = ({
     new Map()
   );
   const [isLoadingHistoryState, setIsLoadingHistory] = useState(false);
+  const [isHistoryComplete, setIsHistoryComplete] = useState(false);
 
   // Derive whether this is the first turn (no follow-up processes exist)
   const isFirstTurn = useMemo(() => {
@@ -106,6 +110,7 @@ export const useConversationHistory = ({
     return new Promise<PatchType[]>((resolve) => {
       const controller = streamJsonPatchEntries<PatchType>(url, {
         onFinished: (allEntries) => {
+          failedProcessIdsRef.current.delete(executionProcess.id);
           controller.close();
           resolve(allEntries);
         },
@@ -114,6 +119,7 @@ export const useConversationHistory = ({
             `Error loading entries for historic execution process ${executionProcess.id}`,
             err
           );
+          failedProcessIdsRef.current.add(executionProcess.id);
           controller.close();
           resolve([]);
         },
@@ -384,33 +390,40 @@ export const useConversationHistory = ({
     loadedInitialEntries.current = false;
     emittedEmptyInitialRef.current = false;
     streamingProcessIdsRef.current.clear();
+    failedProcessIdsRef.current.clear();
     previousStatusMapRef.current.clear();
+    setIsHistoryComplete(false);
     emitEntries(displayedExecutionProcesses.current, 'initial', true);
   }, [scopeKey, emitEntries]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (loadedInitialEntries.current) return;
-
       if (isLoading) return;
 
-      if (executionProcesses.current.length === 0) {
-        if (emittedEmptyInitialRef.current) return;
-        emittedEmptyInitialRef.current = true;
+      // A change to the process list cancels the previous run, so a later run
+      // skips the initial load and resumes the remaining batches.
+      if (!loadedInitialEntries.current) {
+        if (executionProcesses.current.length === 0) {
+          if (emittedEmptyInitialRef.current) return;
+          emittedEmptyInitialRef.current = true;
+          emitEntries(displayedExecutionProcesses.current, 'initial', false);
+          setIsHistoryComplete(true);
+          return;
+        }
+
+        emittedEmptyInitialRef.current = false;
+        setIsHistoryComplete(false);
+
+        const allInitialEntries =
+          await loadHistoricEntries(MIN_INITIAL_ENTRIES);
+        if (cancelled) return;
+        loadedInitialEntries.current = true;
+        mergeIntoDisplayed((state) => {
+          Object.assign(state, allInitialEntries);
+        });
         emitEntries(displayedExecutionProcesses.current, 'initial', false);
-        return;
       }
-
-      emittedEmptyInitialRef.current = false;
-
-      const allInitialEntries = await loadHistoricEntries(MIN_INITIAL_ENTRIES);
-      if (cancelled) return;
-      loadedInitialEntries.current = true;
-      mergeIntoDisplayed((state) => {
-        Object.assign(state, allInitialEntries);
-      });
-      emitEntries(displayedExecutionProcesses.current, 'initial', false);
 
       setIsLoadingHistory(true);
       while (
@@ -420,7 +433,10 @@ export const useConversationHistory = ({
         if (cancelled) return;
         emitEntries(displayedExecutionProcesses.current, 'historic', false);
       }
-      if (!cancelled) setIsLoadingHistory(false);
+      if (!cancelled) {
+        setIsLoadingHistory(false);
+        setIsHistoryComplete(failedProcessIdsRef.current.size === 0);
+      }
     })();
     return () => {
       cancelled = true;
@@ -518,22 +534,9 @@ export const useConversationHistory = ({
     })();
   }, [idStatusKey, executionProcessesRaw, emitEntries]);
 
-  // If an execution process is removed, remove it from the state
-  useEffect(() => {
-    if (!executionProcessesRaw) return;
-
-    const removedProcessIds = Object.keys(
-      displayedExecutionProcesses.current
-    ).filter((id) => !executionProcessesRaw.some((p) => p.id === id));
-
-    if (removedProcessIds.length > 0) {
-      mergeIntoDisplayed((state) => {
-        removedProcessIds.forEach((id) => {
-          delete state[id];
-        });
-      });
-    }
-  }, [scopeKey, idListKey, executionProcessesRaw]);
-
-  return { isFirstTurn, isLoadingHistory: isLoadingHistoryState };
+  return {
+    isFirstTurn,
+    isLoadingHistory: isLoadingHistoryState,
+    isHistoryComplete,
+  };
 };
