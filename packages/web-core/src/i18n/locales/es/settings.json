@@ -184,6 +184,10 @@
       "commits": {
         "title": "Commits",
         "description": "Configura el comportamiento de commits para los intentos de tareas",
+        "autoCommit": {
+          "label": "Confirmar cambios automáticamente",
+          "helper": "Hace commit de los cambios cuando un agente termina. Si está desactivado, los cambios quedan para que los revises y confirmes, y no se recuerda a los agentes que hagan commit."
+        },
         "reminder": {
           "label": "Recordatorio de commit",
           "helper": "Solicitar a los agentes compatibles que confirmen los cambios antes de detenerse."

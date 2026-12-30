@@ -647,16 +647,26 @@ export function GeneralSettingsSection() {
         description={t('settings.general.commits.description')}
       >
         <SettingsCheckbox
-          id="commit-reminder"
-          label={t('settings.general.commits.reminder.label')}
-          description={t('settings.general.commits.reminder.helper')}
-          checked={draft?.commit_reminder_enabled ?? true}
-          onChange={(checked) =>
-            updateDraft({ commit_reminder_enabled: checked })
-          }
+          id="auto-commit"
+          label={t('settings.general.commits.autoCommit.label')}
+          description={t('settings.general.commits.autoCommit.helper')}
+          checked={draft?.auto_commit_enabled ?? true}
+          onChange={(checked) => updateDraft({ auto_commit_enabled: checked })}
         />
 
-        {draft?.commit_reminder_enabled && (
+        {draft?.auto_commit_enabled && (
+          <SettingsCheckbox
+            id="commit-reminder"
+            label={t('settings.general.commits.reminder.label')}
+            description={t('settings.general.commits.reminder.helper')}
+            checked={draft?.commit_reminder_enabled ?? true}
+            onChange={(checked) =>
+              updateDraft({ commit_reminder_enabled: checked })
+            }
+          />
+        )}
+
+        {draft?.auto_commit_enabled && draft.commit_reminder_enabled && (
           <>
             <SettingsCheckbox
               id="use-custom-commit-prompt"

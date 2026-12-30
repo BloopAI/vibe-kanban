@@ -184,6 +184,10 @@
       "commits": {
         "title": "Commits",
         "description": "Configurez le comportement de commit pour les tentatives de tâches",
+        "autoCommit": {
+          "label": "Valider automatiquement les modifications",
+          "helper": "Crée un commit lorsqu’un agent termine. Si désactivé, les modifications restent à relire et à valider par vos soins, et les agents ne sont pas invités à faire de commit."
+        },
         "reminder": {
           "label": "Rappel de commit",
           "helper": "Demander aux agents compatibles de commiter les modifications avant de s'arrêter."
