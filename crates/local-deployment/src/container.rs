@@ -290,6 +290,13 @@ impl LocalContainerService {
             expired_workspaces.len()
         );
         for workspace in &expired_workspaces {
+            if keep_for_review(self.is_container_clean(workspace).await) {
+                tracing::info!(
+                    "Keeping workspace {}: it may have uncommitted changes",
+                    workspace.id
+                );
+                continue;
+            }
             self.cleanup_workspace(workspace).await;
         }
         Ok(())
@@ -447,7 +454,17 @@ impl LocalContainerService {
     }
 
     /// Commit changes to each repo. Logs failures but continues with other repos.
-    fn commit_repos(&self, repos_with_changes: Vec<(Repo, PathBuf)>, message: &str) -> bool {
+    /// Returns whether changes were committed, or left for review when auto-commit is off.
+    fn commit_repos(
+        git: &GitService,
+        auto_commit: bool,
+        repos_with_changes: Vec<(Repo, PathBuf)>,
+        message: &str,
+    ) -> bool {
+        if !auto_commit {
+            return !repos_with_changes.is_empty();
+        }
+
         let mut any_committed = false;
 
         for (repo, worktree_path) in repos_with_changes {
@@ -457,7 +474,7 @@ impl LocalContainerService {
                 &worktree_path
             );
 
-            match self.git().commit(&worktree_path, message) {
+            match git.commit(&worktree_path, message) {
                 Ok(true) => {
                     any_committed = true;
                     tracing::info!("Committed changes in repo '{}'", repo.name);
@@ -1339,7 +1356,7 @@ impl ContainerService for LocalContainerService {
         let repo_context = RepoContext::new(current_dir.clone(), repo_names);
 
         let config = self.config.read().await;
-        let commit_reminder_enabled = config.commit_reminder_enabled;
+        let commit_reminder_enabled = config.commit_reminder_active();
         let commit_reminder_prompt = config
             .commit_reminder_prompt
             .clone()
@@ -1563,7 +1580,13 @@ impl ContainerService for LocalContainerService {
             return Ok(false);
         }
 
-        Ok(self.commit_repos(repos_with_changes, &message))
+        let auto_commit = self.config.read().await.auto_commit_enabled;
+        Ok(Self::commit_repos(
+            self.git(),
+            auto_commit,
+            repos_with_changes,
+            &message,
+        ))
     }
 
     /// Copy files from the original project directory to the worktree.
@@ -1621,6 +1644,14 @@ impl ContainerService for LocalContainerService {
         Ok(())
     }
 }
+
+/// Uncommitted work exists only in the worktree, so it must survive the expired
+/// workspace cleanup. This holds even with auto-commit on, because the changes
+/// may date from when it was off.
+fn keep_for_review(is_clean: Result<bool, ContainerError>) -> bool {
+    !matches!(is_clean, Ok(true))
+}
+
 fn success_exit_status() -> std::process::ExitStatus {
     #[cfg(unix)]
     {
@@ -1631,5 +1662,66 @@ fn success_exit_status() -> std::process::ExitStatus {
     {
         use std::os::windows::process::ExitStatusExt;
         ExitStatusExt::from_raw(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirty_repo() -> (tempfile::TempDir, Vec<(Repo, PathBuf)>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("repo");
+        GitService::new()
+            .initialize_repo_with_main_branch(&path)
+            .unwrap();
+        std::fs::write(path.join("change.txt"), "agent change").unwrap();
+        let repo = serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(),
+            "path": path,
+            "name": "repo",
+            "display_name": "repo",
+            "parallel_setup_script": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        (dir, vec![(repo, path)])
+    }
+
+    #[test]
+    fn leaves_changes_uncommitted_when_auto_commit_is_off() {
+        let git = GitService::new();
+        let (_dir, repos) = dirty_repo();
+        let path = repos[0].1.clone();
+        let head = git.get_head_info(&path).unwrap().oid;
+
+        // Still reports changes, so a chained cleanup script runs
+        assert!(LocalContainerService::commit_repos(
+            &git, false, repos, "message"
+        ));
+        assert_eq!(git.get_head_info(&path).unwrap().oid, head);
+        assert_eq!(git.get_worktree_change_counts(&path).unwrap(), (0, 1));
+    }
+
+    #[test]
+    fn commits_changes_when_auto_commit_is_on() {
+        let git = GitService::new();
+        let (_dir, repos) = dirty_repo();
+        let path = repos[0].1.clone();
+
+        assert!(LocalContainerService::commit_repos(
+            &git, true, repos, "message"
+        ));
+        assert_eq!(git.get_worktree_change_counts(&path).unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn keeps_worktrees_that_are_not_known_to_be_clean() {
+        assert!(keep_for_review(Ok(false)));
+        assert!(keep_for_review(Err(ContainerError::Other(anyhow!(
+            "unreadable"
+        )))));
+        assert!(!keep_for_review(Ok(true)));
     }
 }

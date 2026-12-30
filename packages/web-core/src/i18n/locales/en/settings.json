@@ -192,6 +192,10 @@
       "commits": {
         "title": "Commits",
         "description": "Configure commit behavior for workspaces",
+        "autoCommit": {
+          "label": "Auto-commit changes",
+          "helper": "Commit changes when an agent finishes. When off, changes are left for you to review and commit, and agents are not reminded to commit."
+        },
         "reminder": {
           "label": "Commit reminder",
           "helper": "Prompt supported agents to commit changes before stopping."

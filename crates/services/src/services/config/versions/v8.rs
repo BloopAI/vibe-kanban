@@ -21,6 +21,10 @@ fn default_commit_reminder_enabled() -> bool {
     true
 }
 
+fn default_auto_commit_enabled() -> bool {
+    true
+}
+
 fn default_relay_enabled() -> bool {
     true
 }
@@ -58,6 +62,8 @@ pub struct Config {
     pub pr_auto_description_enabled: bool,
     #[serde(default)]
     pub pr_auto_description_prompt: Option<String>,
+    #[serde(default = "default_auto_commit_enabled")]
+    pub auto_commit_enabled: bool,
     #[serde(default = "default_commit_reminder_enabled")]
     pub commit_reminder_enabled: bool,
     #[serde(default)]
@@ -71,6 +77,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// Agents are not asked to commit when the user wants to review changes first.
+    pub fn commit_reminder_active(&self) -> bool {
+        self.auto_commit_enabled && self.commit_reminder_enabled
+    }
+
     fn from_v7_config(old_config: v7::Config) -> Self {
         // Convert Option<bool> to bool: None or Some(true) become true, Some(false) stays false
         let analytics_enabled = old_config.analytics_enabled.unwrap_or(true);
@@ -94,6 +105,7 @@ impl Config {
             showcases: old_config.showcases,
             pr_auto_description_enabled: true,
             pr_auto_description_prompt: None,
+            auto_commit_enabled: true,
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
@@ -150,11 +162,36 @@ impl Default for Config {
             showcases: ShowcaseState::default(),
             pr_auto_description_enabled: true,
             pr_auto_description_prompt: None,
+            auto_commit_enabled: true,
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
             relay_enabled: true,
             host_nickname: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configs_saved_before_auto_commit_setting_keep_auto_committing() {
+        let mut json = serde_json::to_value(Config::default()).unwrap();
+        json.as_object_mut().unwrap().remove("auto_commit_enabled");
+
+        let config = Config::from(json.to_string());
+
+        assert!(config.auto_commit_enabled);
+    }
+
+    #[test]
+    fn commit_reminder_is_off_when_auto_commit_is_off() {
+        let mut config = Config::default();
+        assert!(config.commit_reminder_active());
+
+        config.auto_commit_enabled = false;
+        assert!(!config.commit_reminder_active());
     }
 }
